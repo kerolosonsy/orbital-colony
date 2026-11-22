@@ -63,7 +63,7 @@ func codexAsk(ctx context.Context, prompt string) (string, error) {
 	cmd := exec.CommandContext(ctx, bin, "exec",
 		"--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
 		"-s", "read-only", "-C", dir, "--color", "never",
-		"-c", "model_reasoning_effort=low",
+		"-m", "gpt-6-luna", "-c", "model_reasoning_effort=high",
 		"-o", out, "-")
 	cmd.Stdin = strings.NewReader(prompt)
 	output, runErr := cmd.CombinedOutput()
