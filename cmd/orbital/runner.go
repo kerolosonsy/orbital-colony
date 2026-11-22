@@ -98,7 +98,7 @@ func (r *runner) Run(ctx context.Context, lvl *levels.Level, code string) (*runR
 	if missing := restrictedImports(code, lvl, lang); len(missing) > 0 {
 		return rejectedImports(missing, lang), nil
 	}
-	dir, err := os.MkdirTemp("", "orbital-run-*")
+	dir, err := runDir("orbital-run-*")
 	if err != nil {
 		return nil, err
 	}

@@ -22,14 +22,16 @@
   function tone(score) { return score >= 90 ? "high" : score >= 70 ? "mid" : "low"; }
 
   // view returns the panel's HTML for a state:
-  //   {kind: "hidden"} · {kind: "ask"} · {kind: "busy"} · {kind: "error", setup}
+  //   {kind: "hidden"} · {kind: "ask"} · {kind: "busy"} · {kind: "error", setup, limit}
   //   {kind: "done", grade: {score, summary, why, how}, stale, open: "why"|"how"|null}
   function view(state, T) {
     const label = `<span class="grade-label">${escape(T("تقييم الكود", "Code score"))}</span>`;
     if (state.kind === "ask") return `<div class="grade-head">${label}<button type="button" class="tool small" data-grade="again">${escape(T("قيّم كودي", "Score my code"))}</button></div>`;
     if (state.kind === "busy") return `<div class="grade-head">${label}<span class="grade-busy" role="status">${escape(T("بيقرا كودك…", "Reading your code…"))}</span></div>`;
     if (state.kind === "error") {
-      const why = state.setup
+      const why = state.limit
+        ? T("خلّصت تقييمات النهارده. بكرة تقدر تقيّم تاني.", "You've used today's code scores. You can score again tomorrow.")
+        : state.setup
         ? T("التقييم محتاج Codex CLI متسطب ومتسجّل بحساب ChatGPT (brew install codex ثم codex login).", "Scoring needs the Codex CLI signed in with ChatGPT (brew install codex, then codex login).")
         : T("التقييم مجاش المرة دي.", "The score didn't come through this time.");
       return `<div class="grade-head">${label}<button type="button" class="tool small" data-grade="again">${escape(T("جرّب تاني", "Try again"))}</button></div><p class="grade-note">${escape(why)}</p>`;
@@ -62,7 +64,7 @@
       if (!l || !host.canGrade(l)) return { kind: "hidden" };
       const r = host.record(l);
       if (busy === l.id) return { kind: "busy" };
-      if (failed?.id === l.id) return { kind: "error", setup: failed.setup };
+      if (failed?.id === l.id) return { kind: "error", setup: failed.setup, limit: failed.limit };
       if (!r.grade) return r.stars > 0 ? { kind: "ask" } : { kind: "hidden" };
       return { kind: "done", grade: r.grade, open, stale: r.grade.hash !== codeHash(host.files(l)) };
     }
@@ -85,7 +87,7 @@
       if (typeof result?.score === "number") {
         r.grade = { score: result.score, summary: result.summary || "", why: result.why || [], how: result.how || [], hash, at: Date.now() };
         host.save();
-      } else failed = { id: l.id, setup: !!result?.setup };
+      } else failed = { id: l.id, setup: !!result?.setup, limit: result?.error === "limit" };
       if (host.level() === l) draw();
     }
 

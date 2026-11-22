@@ -14,6 +14,7 @@ func configureProcess(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return killProcessTree(cmd) }
 	cmd.WaitDelay = 250 * time.Millisecond
+	sandboxProcess(cmd)
 }
 
 func killProcessTree(cmd *exec.Cmd) error {

@@ -145,8 +145,9 @@ func (s *server) grade(w http.ResponseWriter, r *http.Request) {
 		requestError(w, r, "no code", http.StatusBadRequest)
 		return
 	}
-	chatBusy.Lock()
-	defer chatBusy.Unlock()
+	if !s.aiAllowed(w, r) {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), chatTimeout)
 	defer cancel()
 	reply, err := askModel(ctx, gradePrompt(l, lang, req))

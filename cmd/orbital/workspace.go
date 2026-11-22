@@ -138,6 +138,10 @@ func (ws *workspace) read(l *levels.Level, languages ...string) (map[string]stri
 }
 
 func (s *server) workspaceOpen(w http.ResponseWriter, r *http.Request) {
+	if s.accounts != nil {
+		requestError(w, r, "VS Code works only when the game runs on your own computer", http.StatusNotFound)
+		return
+	}
 	s.colonyOps.Lock()
 	defer s.colonyOps.Unlock()
 	if s.requestGame(w, r) == nil {
@@ -171,6 +175,10 @@ func (s *server) workspaceOpen(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) workspaceFiles(w http.ResponseWriter, r *http.Request) {
+	if s.accounts != nil {
+		requestError(w, r, "VS Code works only when the game runs on your own computer", http.StatusNotFound)
+		return
+	}
 	s.colonyOps.Lock()
 	defer s.colonyOps.Unlock()
 	if s.requestGame(w, r) == nil {

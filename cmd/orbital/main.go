@@ -38,6 +38,9 @@ type server struct {
 	profiles  *profileStore
 	colonyOps sync.Mutex
 	ws        *workspace
+	accounts  *accountStore // hosted: people sign in; nil on a local game
+	public    string        // hosted: the public host name pages are served on
+	ai        *aiQuota      // hosted: daily helper uses per account
 }
 
 func main() {
@@ -46,7 +49,9 @@ func main() {
 	wsDir := flag.String("workspace", "workspace", "folder for missions opened in VS Code")
 	savesDir := flag.String("saves", "saves", "folder for persistent colony saves")
 	stats := flag.Bool("stats", false, "print the top learning struggle levels")
+	publicURL := flag.String("public", os.Getenv("ORBITAL_PUBLIC_URL"), "hosted mode: the public URL (e.g. https://orbital.fly.dev); turns on accounts")
 	flag.Parse()
+	cfg := readHostedConfig()
 	if *stats {
 		savesAbs, err := filepath.Abs(*savesDir)
 		if err != nil {
@@ -74,7 +79,12 @@ func main() {
 		log.Fatal(err)
 	}
 	if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
-		log.Fatal("refusing to listen on a non-loopback address: player code runs on this machine")
+		if *publicURL == "" {
+			log.Fatal("refusing to listen on a non-loopback address: player code runs on this machine (hosted mode needs -public)")
+		}
+		if err := enableSandbox(cfg.playerUID, cfg.playerGID); err != nil {
+			log.Fatal("refusing to listen publicly without the sandbox: ", err)
+		}
 	}
 
 	wsAbs, err := filepath.Abs(*wsDir)
@@ -105,8 +115,14 @@ func main() {
 		web:      web,
 		ws:       &workspace{root: wsAbs, colonyRel: filepath.ToSlash(rel)},
 	}
+	if *publicURL != "" {
+		if err := s.setupHosted(*publicURL, savesAbs, cfg); err != nil {
+			log.Fatal(err)
+		}
+	}
 
 	mux := http.NewServeMux()
+	s.registerAccounts(mux)
 	s.registerProfiles(mux)
 	mux.HandleFunc("GET /{$}", s.index)
 	mux.Handle("GET /static/", http.StripPrefix("/static/", staticHandler(web)))
@@ -167,13 +183,20 @@ func (s *server) guard(next http.Handler) http.Handler {
 		h.Set("Content-Security-Policy", "frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
+		if r.URL.Path == "/healthz" { // the host's health check, on any address
+			w.Write([]byte("ok"))
+			return
+		}
 		host, _, err := net.SplitHostPort(r.Host)
 		if err != nil {
 			host = r.Host
 		}
-		if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) && (s.public == "" || host != s.public) {
 			requestError(w, r, "forbidden host", http.StatusForbidden)
 			return
+		}
+		if s.accounts != nil {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
 		}
 		token := r.Header.Get("X-Orbital-Token")
 		if token == "" && r.Method == http.MethodGet && r.URL.Path == "/api/colony/stream" {
@@ -188,7 +211,18 @@ func (s *server) guard(next http.Handler) http.Handler {
 			profileBadRequest(w, r, "invalid profile id", http.StatusBadRequest)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(withLang(r.Context(), requestLang(r))))
+		ctx := withLang(r.Context(), requestLang(r))
+		if s.accounts != nil {
+			acc := s.accounts.current(r)
+			if acc == nil && strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/api/auth/") {
+				authError(w, "login", http.StatusUnauthorized)
+				return
+			}
+			if acc != nil {
+				ctx = withAccount(ctx, acc)
+			}
+		}
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
@@ -218,14 +252,23 @@ func staticHandler(web fs.FS) http.Handler {
 }
 
 func (s *server) index(w http.ResponseWriter, r *http.Request) {
-	page, err := fs.ReadFile(s.web, "index.html")
+	name, acc := "index.html", requestAccount(r)
+	if s.accounts != nil && acc == nil {
+		name = "login.html"
+	}
+	page, err := fs.ReadFile(s.web, name)
 	if err != nil {
 		requestError(w, r, err.Error(), 500)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Write(bytes.ReplaceAll(page, []byte("__ORBITAL_TOKEN__"), []byte(s.token)))
+	page = bytes.ReplaceAll(page, []byte("__ORBITAL_TOKEN__"), []byte(s.token))
+	if acc != nil {
+		page = bytes.Replace(page, []byte(`<meta name="orbital-token"`),
+			[]byte(`<meta name="orbital-account" content="`+acc.ID+`">`+"\n"+`<meta name="orbital-token"`), 1)
+	}
+	w.Write(page)
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -340,17 +383,17 @@ func (s *server) runCode(w http.ResponseWriter, r *http.Request) {
 	var reviewSave progressSave
 	var reviewPath string
 	if req.Review {
-		if s.profiles == nil {
+		if s.store(r) == nil {
 			requestError(w, r, "bad request", 400)
 			return
 		}
-		s.profiles.mu.Lock()
-		defer s.profiles.mu.Unlock()
+		s.store(r).mu.Lock()
+		defer s.store(r).mu.Unlock()
 		if !profileID.MatchString(requestProfile(r)) {
 			requestError(w, r, "bad request", 400)
 			return
 		}
-		reviewPath = filepath.Join(s.profiles.dir(requestProfile(r)), "progress.json")
+		reviewPath = filepath.Join(s.store(r).dir(requestProfile(r)), "progress.json")
 		var loadErr error
 		reviewSave, loadErr = readProgress(reviewPath)
 		if loadErr != nil {
@@ -395,7 +438,7 @@ func (s *server) runCode(w http.ResponseWriter, r *http.Request) {
 			log.Printf("save learning metrics: %v", err)
 		}
 	} else {
-		s.recordProfileLearningRun(requestProfile(r), l.ID, resp)
+		s.recordProfileLearningRun(s.store(r), requestProfile(r), l.ID, resp)
 	}
 	writeJSON(w, resp)
 }

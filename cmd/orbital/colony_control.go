@@ -78,6 +78,11 @@ func (c *colonyGame) startControlProcess(cmd *exec.Cmd) error {
 	cmd.Env = append(cmd.Env, "ORBITAL_LISTEN_ADDR="+control.addr)
 	if warehouse {
 		cmd.Env = append(cmd.Env, "ORBITAL_DB_PATH="+filepath.Join(filepath.Dir(c.path), "warehouse.sqlite"))
+		if err := sandboxOwn(filepath.Dir(c.path)); err != nil {
+			reservation.Close()
+			cancel()
+			return err
+		}
 	}
 	// net/http players bind by address; release the reservation immediately before exec.
 	if err := reservation.Close(); err != nil {

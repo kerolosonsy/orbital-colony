@@ -1101,4 +1101,6 @@ body.chat-open .chat-btn { background: color-mix(in oklab, var(--ice) 14%, var(-
 .chat-send { height: auto; padding: 0 14px; align-self: stretch; }
 .chat-send .ico { width: 18px; height: 18px; }
 @media (max-width: 760px) { .chat-panel { top: auto; height: min(78vh, 620px); } }
+.account-box { margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--rule); }
+.account-email { margin: 0; padding: 2px 11px 4px; font: 400 11.5px/1.4 var(--mono); color: var(--faint); overflow-wrap: anywhere; text-align: start; }
 .settings-menu #btn-intro { margin-top: 4px; border-top-color: var(--rule); border-radius: 0; color: var(--star); }

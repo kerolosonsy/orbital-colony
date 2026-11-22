@@ -44,7 +44,7 @@ const (
 // askModel sends a prompt to the model and returns its reply. Tests swap it.
 var askModel = codexAsk
 
-// chatBusy keeps one question in flight: codex is heavy and replies in order.
+// chatBusy keeps one codex question in flight: codex is heavy and replies in order.
 var chatBusy sync.Mutex
 
 var errNoCodex = errors.New("codex not found")
@@ -54,6 +54,8 @@ func codexAsk(ctx context.Context, prompt string) (string, error) {
 	if err != nil {
 		return "", errNoCodex
 	}
+	chatBusy.Lock()
+	defer chatBusy.Unlock()
 	dir, err := os.MkdirTemp("", "orbital-chat-")
 	if err != nil {
 		return "", err
@@ -176,8 +178,9 @@ func (s *server) chat(w http.ResponseWriter, r *http.Request) {
 		requestError(w, r, "empty question", http.StatusBadRequest)
 		return
 	}
-	chatBusy.Lock()
-	defer chatBusy.Unlock()
+	if !s.aiAllowed(w, r) {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), chatTimeout)
 	defer cancel()
 	reply, err := askModel(ctx, chatPrompt(l, lang, req))

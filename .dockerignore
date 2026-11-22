@@ -1,0 +1,11 @@
+.git
+.claude
+graphify-out
+reports
+saves
+backups
+workspace
+orbital
+cmd/orbital/orbital
+.orbital.*
+**/.DS_Store

@@ -70,6 +70,7 @@
     <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
     <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></symbol>
     <symbol id="i-colony" viewBox="0 0 24 24"><path d="M3 20h18M5 20V10l7-5 7 5v10M9 20v-5h6v5"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M14 4.5H5.5v15H14M10 12h10M16.5 8l4 4-4 4"/></symbol>
     <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20.5c1.5-4 4.5-6 8-6s6.5 2 8 6"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="1.5"/><path d="M15.5 8.5V5.5a1 1 0 0 0-1-1h-9a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3"/></symbol>
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5.5h16v10H10l-4.5 3.5v-3.5H4z"/><path d="M8 10.5h.01M12 10.5h.01M16 10.5h.01"/></symbol>
@@ -110,6 +111,10 @@
       <button id="btn-sound" class="tool" title="الصوت" data-en-title="Sound" aria-pressed="true"><svg class="ico"><use href="#i-sound"/></svg><span data-en="Sound">الصوت</span></button>
       <button id="btn-vscode" class="tool" title="اكتب في VS Code بالـ autocomplete، واللعبة هتشوف كل save" data-en-title="Write in VS Code with autocomplete; the game sees every save"><svg class="ico"><use href="#i-code"/></svg><span class="tool-label">VS Code</span></button>
       <button id="btn-intro" class="tool" title="جولة سريعة في كل حتة في اللعبة" data-en-title="A quick tour of the whole game"><svg class="ico"><use href="#i-target"/></svg><span data-en="Tour of the game">جولة في اللعبة</span></button>
+      <div id="account-box" class="account-box" hidden>
+        <p id="account-email" class="account-email" dir="ltr"></p>
+        <button id="btn-logout" class="tool"><svg class="ico"><use href="#i-logout"/></svg><span data-en="Sign out">اخرج من الحساب</span></button>
+      </div>
     </div>
     <div id="colony-actions" class="colony-actions">
       <button id="btn-race" type="button" class="tool small" aria-pressed="false" title="شغّل الكود بفحص سباقات البيانات (-race)" data-en-title="Run with Go race detector (-race)"><span class="race-dot" aria-hidden="true"></span><span data-en="Check for races">افحص السباقات</span></button>
@@ -349,10 +354,10 @@
 <dialog id="profiles" class="overlay hidden" aria-labelledby="profiles-title">
   <div class="sheet profiles-sheet">
     <div class="sheet-head">
-      <h2 id="profiles-title" data-en="Players on this computer">اللاعبين على الجهاز ده</h2>
+      <h2 id="profiles-title" data-en="Players on this computer" data-hosted="اللاعبين في حسابك" data-hosted-en="Players in your account">اللاعبين على الجهاز ده</h2>
       <button class="tool" data-close aria-label="قفل" data-en-aria="Close"><svg class="ico"><use href="#i-close"/></svg></button>
     </div>
-    <p class="profiles-note" data-en="Each player has their own missions, stars, code and colony. Switching keeps everything saved.">كل لاعب ليه مهماته ونجومه وكوده ومستعمرته. التبديل بيحفظ كل حاجة.</p>
+    <p class="profiles-note" data-en="Each player has their own missions, stars, code and colony. Switching keeps everything saved. Duplicate copies a player to try something new without losing the original.">كل لاعب ليه مهماته ونجومه وكوده ومستعمرته. التبديل بيحفظ كل حاجة، و"اعمل نسخة" بتعمل لاعب جديد بنفس التقدم تجرّب بيه من غير ما تبوّظ الأصلي.</p>
     <ul id="profile-list" class="profile-list"></ul>
     <form id="profile-new" class="profile-new">
       <input id="profile-new-name" maxlength="24" required placeholder="اسم اللاعب الجديد" data-en-placeholder="New player name" autocomplete="off">

@@ -11,6 +11,7 @@ async function api(path, body, method, signal) {
     body: body ? JSON.stringify(body) : undefined,
     signal,
   });
+  if (res.status === 401 && HOSTED) { location.reload(); return new Promise(() => {}); } // signed out: back to the sign-in page
   if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
   return res.json();
 }
@@ -20,14 +21,14 @@ async function api(path, body, method, signal) {
 // localStorage holds a copy so a failed upload is never lost.
 const store = {
   blob: { progress: {}, prefs: {}, quizScores: {}, lessons: {}, metrics: {} }, timer: null,
-  cacheKey: "orbital.p." + PROFILE,
+  cacheKey: KEYS.cache(PROFILE),
   async load() {
     let b = null, online = true;
     try { b = await api(`/api/profiles/${PROFILE}/progress`); } catch { online = false; }
     // the local copy only stands in while the server can't be reached; an
     // empty answer from the server means this player really starts fresh
     if (!online) { try { b = JSON.parse(localStorage.getItem(this.cacheKey)); } catch { b = null; } }
-    const legacy = !b?.progress && PROFILE === "default" && online && this.legacy();
+    const legacy = !HOSTED && !b?.progress && PROFILE === "default" && online && this.legacy();
     if (legacy) b = legacy;
     const lessons = b?.lessons && typeof b.lessons === "object" && !Array.isArray(b.lessons) ? b.lessons : {};
     this.blob = { progress: b?.progress || {}, prefs: b?.prefs || {}, quizScores: b?.quizScores || {}, review: b?.review || {}, lessons,
@@ -550,7 +551,7 @@ function onEdit() {
 window.addEventListener("pagehide", () => {
   flushSave(); if (store.timer) store.push();
   // remember where the caret was, to come back to it after a reload
-  try { if (S.cur) localStorage.setItem("orbital.place." + PROFILE, JSON.stringify({ level: S.cur.id, file: S.file, at: ed.selectionStart, top: ed.scrollTop })); } catch {}
+  try { if (S.cur) localStorage.setItem("orbital.place." + (HOSTED ? ACCOUNT + "." : "") + PROFILE, JSON.stringify({ level: S.cur.id, file: S.file, at: ed.selectionStart, top: ed.scrollTop })); } catch {}
 });
 ed.addEventListener("input", onEdit);
 ed.addEventListener("scroll", syncScroll);
@@ -2337,7 +2338,7 @@ function finish(level, res, missing = [], silent = false) {
   updateOverall();
   await loadLevel(id);
   try {
-    const place = JSON.parse(localStorage.getItem("orbital.place." + PROFILE) || "null");
+    const place = JSON.parse(localStorage.getItem("orbital.place." + (HOSTED ? ACCOUNT + "." : "") + PROFILE) || "null");
     if (place?.level === S.cur?.id && place.file === S.file && place.at <= ed.value.length) {
       ed.setSelectionRange(place.at, place.at); ed.scrollTop = place.top; syncScroll();
     }

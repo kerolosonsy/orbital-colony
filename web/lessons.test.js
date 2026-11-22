@@ -462,7 +462,7 @@ test("profile loading retains lesson records, defaults legacy saves, and rejects
   const start = app.indexOf("const store ="), end = app.indexOf("const S =");
   for (const lessons of [undefined, null, "bad", [], { survey: { revision: 1, step: "practice", answers: { question: 0 } } }]) {
     const saved = { progress: { survey: { stars: 2 } }, prefs: {}, quizScores: { 6: 5 }, review: { due: true }, lessons };
-    const context = vm.createContext({ PROFILE: "player", api: async () => saved,
+    const context = vm.createContext({ PROFILE: "player", HOSTED: false, KEYS: { cache: (id) => "orbital.p." + id }, api: async () => saved,
       LearningMetrics: { bind() {}, normalizeMetrics: (metrics) => metrics || {} } });
     vm.runInContext(app.slice(start, end), context);
     await vm.runInContext("store.load()", context);

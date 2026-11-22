@@ -111,6 +111,9 @@ func (s *archiveMarketRun) prepareArchive() error {
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return err
 	}
+	if err := sandboxOwn(s.dir); err != nil {
+		return err
+	}
 	if !s.journal {
 		return nil
 	}
