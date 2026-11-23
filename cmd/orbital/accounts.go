@@ -31,6 +31,7 @@ type account struct {
 	Hash    string    `json:"hash,omitempty"`   // pbkdf2-sha256 salt:key, hex
 	Google  string    `json:"google,omitempty"` // Google account subject
 	Created time.Time `json:"created"`
+	Legacy  bool      `json:"legacy,omitempty"` // took over the players this computer had before accounts
 }
 
 type session struct {
@@ -54,6 +55,7 @@ type accountStore struct {
 	mu       sync.Mutex
 	dir      string // <saves>/auth
 	users    string // <saves>/users
+	legacy   string // <saves>/profiles: players from before accounts
 	accounts map[string]*account
 	sessions map[string]session // sha256(token) → session
 	stores   map[string]*profileStore
@@ -65,7 +67,7 @@ type accountStore struct {
 
 func newAccountStore(saves string, invites []string, secure bool) (*accountStore, error) {
 	a := &accountStore{
-		dir: filepath.Join(saves, "auth"), users: filepath.Join(saves, "users"),
+		dir: filepath.Join(saves, "auth"), users: filepath.Join(saves, "users"), legacy: filepath.Join(saves, "profiles"),
 		accounts: map[string]*account{}, sessions: map[string]session{}, stores: map[string]*profileStore{},
 		invites: invites, secure: secure, failures: map[string][]time.Time{},
 	}
@@ -199,14 +201,29 @@ func (a *accountStore) inviteOK(code string) bool {
 }
 
 // create adds an account with its first player profile, named after the
-// person and speaking the language they signed up in. Caller holds mu.
+// person and speaking the language they signed up in. The very first
+// account on a computer that already had players takes those players over,
+// so turning accounts on never loses anyone's progress. Caller holds mu.
 func (a *accountStore) create(acc *account, lang string) error {
 	acc.ID = randomHex(8)
 	acc.Created = time.Now().UTC()
+	adopt := len(a.accounts) == 0 && hasProfiles(a.legacy)
+	if adopt {
+		if err := os.MkdirAll(filepath.Join(a.users, acc.ID), 0o755); err != nil {
+			return err
+		}
+		if err := os.Rename(a.legacy, filepath.Join(a.users, acc.ID, "profiles")); err != nil {
+			return err
+		}
+		acc.Legacy = true
+	}
 	a.accounts[acc.ID] = acc
 	if err := a.saveAccounts(); err != nil {
 		delete(a.accounts, acc.ID)
 		return err
+	}
+	if adopt {
+		return nil
 	}
 	p := &profileStore{root: filepath.Join(a.users, acc.ID), games: map[string]*colonyGame{}}
 	name := strings.TrimSpace(acc.Name)
@@ -217,6 +234,20 @@ func (a *accountStore) create(acc *account, lang string) error {
 		lang = "ar"
 	}
 	return p.save(profile{ID: "default", Name: clipRunes(name, 24), Created: acc.Created, Lang: lang})
+}
+
+// hasProfiles reports whether dir holds at least one saved player.
+func hasProfiles(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if _, err := os.Stat(filepath.Join(dir, entry.Name(), "profile.json")); entry.IsDir() && err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func clipRunes(s string, n int) string {

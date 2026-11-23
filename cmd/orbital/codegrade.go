@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -148,9 +147,8 @@ func (s *server) grade(w http.ResponseWriter, r *http.Request) {
 	if !s.aiAllowed(w, r) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), chatTimeout)
-	defer cancel()
-	reply, err := askModel(ctx, gradePrompt(l, lang, req))
+	// the model's own time limit starts once it takes the question (see codexAsk)
+	reply, err := askModel(r.Context(), gradePrompt(l, lang, req))
 	if errors.Is(err, errNoCodex) {
 		writeJSON(w, map[string]any{"error": "codex", "setup": true})
 		return

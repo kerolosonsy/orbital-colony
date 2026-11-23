@@ -110,7 +110,7 @@ const Profiles = (() => {
     const title = $("#profiles-title");
     title.textContent = T(title.dataset.hosted, title.dataset.hostedEn);
     $("#account-box").hidden = false;
-    $("#btn-vscode").hidden = true;
+    if (document.querySelector('meta[name="orbital-vscode"]')?.content === "off") $("#btn-vscode").hidden = true;
     api("/api/auth/me").then((me) => ($("#account-email").textContent = me.email)).catch(() => {});
     $("#btn-logout").onclick = async () => {
       flushSave();

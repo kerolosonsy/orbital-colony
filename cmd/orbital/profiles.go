@@ -342,9 +342,9 @@ func (s *server) profileUpdate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, pr)
 }
 
-func (s *server) removeProfileFiles(p *profileStore, id string) error {
-	if s.ws != nil && s.accounts == nil {
-		if err := os.RemoveAll(filepath.Join(s.ws.root, id)); err != nil {
+func (s *server) removeProfileFiles(r *http.Request, p *profileStore, id string) error {
+	if s.ws != nil {
+		if err := os.RemoveAll(filepath.Join(s.ws.root, s.workspaceDir(r, id))); err != nil {
 			return err
 		}
 	}
@@ -373,7 +373,7 @@ func (s *server) profileReset(w http.ResponseWriter, r *http.Request) {
 		c.lastSave = time.Time{}
 		c.mu.Unlock()
 	}
-	if err := s.removeProfileFiles(p, pr.ID); err != nil {
+	if err := s.removeProfileFiles(r, p, pr.ID); err != nil {
 		profileError(w, r, err)
 		return
 	}
@@ -424,8 +424,8 @@ func (s *server) profileDuplicate(w http.ResponseWriter, r *http.Request) {
 		profileError(w, r, err)
 		return
 	}
-	if s.ws != nil && s.accounts == nil {
-		if err := copyTree(filepath.Join(s.ws.root, pr.ID), filepath.Join(s.ws.root, copied.ID)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if s.ws != nil {
+		if err := copyTree(filepath.Join(s.ws.root, s.workspaceDir(r, pr.ID)), filepath.Join(s.ws.root, s.workspaceDir(r, copied.ID))); err != nil && !errors.Is(err, os.ErrNotExist) {
 			profileError(w, r, err)
 			return
 		}
@@ -496,7 +496,7 @@ func (s *server) profileDelete(w http.ResponseWriter, r *http.Request) {
 	if c := p.games[pr.ID]; c != nil {
 		c.stop()
 	}
-	if err := s.removeProfileFiles(p, pr.ID); err != nil {
+	if err := s.removeProfileFiles(r, p, pr.ID); err != nil {
 		profileError(w, r, err)
 		return
 	}

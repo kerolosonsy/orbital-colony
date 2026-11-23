@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -69,7 +70,11 @@ func (s *server) setupHosted(publicURL, saves string, cfg hostedConfig) error {
 		return err
 	}
 	s.accounts, s.public, s.token = accounts, u.Hostname(), token
-	s.ai = &aiQuota{daily: cfg.aiDaily, used: map[string]int{}}
+	ip := net.ParseIP(s.public)
+	s.local = s.public == "localhost" || ip != nil && ip.IsLoopback()
+	if cfg.aiKey != "" { // the host pays for Claude; the player's own Codex is theirs
+		s.ai = &aiQuota{daily: cfg.aiDaily, used: map[string]int{}}
+	}
 	return nil
 }
 

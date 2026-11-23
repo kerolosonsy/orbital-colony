@@ -17,6 +17,8 @@ const claudeModel = "claude-opus-5-5"
 func claudeAsker(key string) func(context.Context, string) (string, error) {
 	client := anthropic.NewClient(option.WithAPIKey(key))
 	return func(ctx context.Context, prompt string) (string, error) {
+		ctx, cancel := context.WithTimeout(ctx, chatTimeout)
+		defer cancel()
 		resp, err := client.Beta.Messages.New(ctx, anthropic.BetaMessageNewParams{
 			Model:        claudeModel,
 			MaxTokens:    16000,

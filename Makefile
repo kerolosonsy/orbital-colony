@@ -4,6 +4,8 @@
 PORT    ?= 7777
 ADDR    ?= 127.0.0.1:$(PORT)
 SAVES   ?= saves
+# شاشة الدخول والحسابات شغالة على جهازك كمان. عشان تقفلها: make start PUBLIC=
+PUBLIC  ?= http://$(ADDR)
 BIN     := ./orbital
 PIDFILE := .orbital.pid
 LOGFILE := .orbital.log
@@ -26,14 +28,14 @@ help: ## اعرض كل الأوامر
 
 run: build ## شغّل اللعبة هنا في الـ terminal (Ctrl+C يقفلها)
 	@echo "→ http://$(ADDR)"
-	$(BIN) -addr $(ADDR)
+	$(BIN) -addr $(ADDR) -saves $(SAVES) -public "$(PUBLIC)"
 
 start: build ## شغّل اللعبة في الخلفية وافتح المتصفح
 	@if [ -f $(PIDFILE) ] && kill -0 $$(cat $(PIDFILE)) 2>/dev/null; then \
 		echo "اللعبة شغالة أصلاً (PID $$(cat $(PIDFILE))). استخدم: make restart"; exit 0; fi; \
 	if lsof -iTCP:$(PORT) -sTCP:LISTEN >/dev/null 2>&1; then \
 		echo "البورت $(PORT) مشغول ببرنامج تاني. جرّب: make start PORT=7778"; exit 1; fi; \
-	nohup $(BIN) -addr $(ADDR) > $(LOGFILE) 2>&1 & echo $$! > $(PIDFILE); \
+	nohup $(BIN) -addr $(ADDR) -saves $(SAVES) -public "$(PUBLIC)" > $(LOGFILE) 2>&1 & echo $$! > $(PIDFILE); \
 	for i in 1 2 3 4 5 6 7 8 9 10; do \
 		lsof -iTCP:$(PORT) -sTCP:LISTEN >/dev/null 2>&1 && break; \
 		kill -0 $$(cat $(PIDFILE)) 2>/dev/null || break; sleep 0.5; done; \
@@ -97,11 +99,12 @@ stats: ## اطبع أكتر 20 ورقة اتعثر فيها اللاعبون
 # ---------- الحفظ واللاعبين ----------
 
 players: ## اعرض اللاعبين المتسجلين
-	@ls saves/profiles 2>/dev/null | while read id; do \
-		name=$$(sed -n 's/.*"name": *"\([^"]*\)".*/\1/p' saves/profiles/$$id/profile.json 2>/dev/null); \
-		lang=$$(sed -n 's/.*"lang": *"\([^"]*\)".*/\1/p' saves/profiles/$$id/profile.json 2>/dev/null); \
-		echo "  $$id  →  $$name  ($$lang)"; done; \
-	[ -d saves/profiles ] || echo "لسه مفيش لاعبين. شغّل اللعبة الأول."
+	@found=; for f in $(SAVES)/profiles/*/profile.json $(SAVES)/users/*/profiles/*/profile.json; do \
+		[ -f "$$f" ] || continue; found=1; \
+		name=$$(sed -n 's/.*"name": *"\([^"]*\)".*/\1/p' "$$f"); \
+		lang=$$(sed -n 's/.*"lang": *"\([^"]*\)".*/\1/p' "$$f"); \
+		echo "  $$(basename $$(dirname $$f))  →  $$name  ($$lang)"; done; \
+	[ -n "$$found" ] || echo "لسه مفيش لاعبين. شغّل اللعبة الأول."
 
 backup: ## خد نسخة احتياطية من كل الحفظ والـ workspace
 	@mkdir -p $(BACKUPS)

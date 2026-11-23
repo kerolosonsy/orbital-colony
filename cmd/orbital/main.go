@@ -40,6 +40,7 @@ type server struct {
 	ws        *workspace
 	accounts  *accountStore // hosted: people sign in; nil on a local game
 	public    string        // hosted: the public host name pages are served on
+	local     bool          // hosted on this computer (localhost): VS Code still works
 	ai        *aiQuota      // hosted: daily helper uses per account
 }
 
@@ -100,9 +101,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	profiles, err := newProfileStore(savesAbs)
-	if err != nil {
-		log.Fatal(err)
+	var profiles *profileStore // with accounts, each account has its own store
+	if *publicURL == "" {
+		if profiles, err = newProfileStore(savesAbs); err != nil {
+			log.Fatal(err)
+		}
 	}
 
 	b := make([]byte, 16)
@@ -265,8 +268,11 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	page = bytes.ReplaceAll(page, []byte("__ORBITAL_TOKEN__"), []byte(s.token))
 	if acc != nil {
-		page = bytes.Replace(page, []byte(`<meta name="orbital-token"`),
-			[]byte(`<meta name="orbital-account" content="`+acc.ID+`">`+"\n"+`<meta name="orbital-token"`), 1)
+		meta := `<meta name="orbital-account" content="` + acc.ID + `">` + "\n"
+		if !s.vscodeAvailable() {
+			meta += `<meta name="orbital-vscode" content="off">` + "\n"
+		}
+		page = bytes.Replace(page, []byte(`<meta name="orbital-token"`), []byte(meta+`<meta name="orbital-token"`), 1)
 	}
 	w.Write(page)
 }

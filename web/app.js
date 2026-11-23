@@ -2052,6 +2052,9 @@ function mapBadge(index, total) {
   const icon = InlineDebugger.playing && index < total - 1 ? "▶" : "⏸";
   badge.textContent = T(`${icon} خطوة ${index + 1} / ${total}`, `${icon} step ${index + 1} / ${total}`);
 }
+// SETTLE_MS: after the program's last action the map rests a moment, then
+// the mission is judged, so the player sees the final state first.
+const SETTLE_MS = 1000;
 function revealDebugRun(silent) {
   const run = dbgRun;
   if (!run || run.revealed) return;
@@ -2059,7 +2062,8 @@ function revealDebugRun(silent) {
   $("#btn-skip").disabled = true;
   if (silent) return finish(run.level, run.r.result, run.r.missing || [], true);
   seekMap(run.list.length);
-  finish(run.level, run.r.result, run.r.missing || []);
+  const me = runId; // judge unless the player started another run meanwhile
+  setTimeout(() => { if (me === runId) finish(run.level, run.r.result, run.r.missing || []); }, SETTLE_MS);
 }
 function dropDebugRun() {
   const run = dbgRun;
@@ -2209,6 +2213,8 @@ async function run(opts = {}) {
       return;
     }
     await new Promise((res) => startPlayback(r.events, res));
+    if (me !== runId) return;
+    await new Promise((res) => setTimeout(res, SETTLE_MS));
     if (me !== runId) return;
     finish(level, r.result, r.missing || []);
   } catch (e) {

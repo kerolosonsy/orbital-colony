@@ -39,7 +39,7 @@ type browser struct {
 
 func (b *browser) do(method, path, body string) *httptest.ResponseRecorder {
 	b.t.Helper()
-	req := httptest.NewRequest(method, "https://orbital.example"+path, strings.NewReader(body))
+	req := httptest.NewRequest(method, ""+b.base()+path, strings.NewReader(body))
 	req.Header.Set("X-Orbital-Token", b.s.token)
 	if b.cookie != "" {
 		req.Header.Set("Cookie", sessionCookie+"="+b.cookie)
@@ -244,4 +244,55 @@ func TestHostedConfigHidesSecretsFromPlayerPrograms(t *testing.T) {
 			t.Fatalf("%s still in the environment player programs inherit", name)
 		}
 	}
+}
+
+func TestFirstAccountTakesOverThisComputersPlayers(t *testing.T) {
+	passwordIters = 1000
+	saves := t.TempDir()
+	local, err := newProfileStore(saves)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local.mu.Lock()
+	local.save(profile{ID: "kero", Name: "Kero", Lang: "ar"})
+	local.mu.Unlock()
+	os.WriteFile(local.dir("kero")+"/progress.json", []byte(`{"progress":{"1-1":{"stars":3}}}`), 0o600)
+
+	s, _ := profileServer(t)
+	s.profiles = nil
+	if err := s.setupHosted("http://localhost:7777", saves, hostedConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	s.registerAccounts(mux)
+	s.registerProfiles(mux)
+	mux.HandleFunc("GET /api/workspace/files", s.workspaceFiles)
+	h := s.guard(mux)
+	first := &browser{t: t, h: h, s: s}
+	signUp(t, first, "kero@example.com", "Kero")
+	names := []string{}
+	for _, p := range profilesOf(t, first) {
+		names = append(names, p.Name)
+	}
+	if !strings.Contains(","+strings.Join(names, ",")+",", ",Kero,") {
+		t.Fatalf("first account's players = %v", names)
+	}
+	if got := first.do("GET", "/api/profiles/kero/progress", ""); !strings.Contains(got.Body.String(), `"1-1"`) {
+		t.Fatalf("the old player's progress was lost: %s", got.Body)
+	}
+	second := &browser{t: t, h: h, s: s}
+	signUp(t, second, "omar@example.com", "Omar")
+	if got := profilesOf(t, second); len(got) != 1 || got[0].Name != "Omar" {
+		t.Fatalf("second account got = %+v", got)
+	}
+	if !s.vscodeAvailable() {
+		t.Fatal("VS Code should stay available when signed in on localhost")
+	}
+}
+
+func (b *browser) base() string {
+	if b.s.public == "orbital.example" {
+		return "https://orbital.example"
+	}
+	return "http://localhost"
 }

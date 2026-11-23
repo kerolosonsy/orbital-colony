@@ -271,6 +271,11 @@ func aggregateProfileMetrics(savesDir string) (learningMetrics, error) {
 	if err != nil {
 		return nil, err
 	}
+	accountPaths, err := filepath.Glob(filepath.Join(savesDir, "users", "*", "profiles", "*", "progress.json"))
+	if err != nil {
+		return nil, err
+	}
+	paths = append(paths, accountPaths...)
 	all := learningMetrics{}
 	for _, path := range paths {
 		blob, err := os.ReadFile(path)

@@ -56,6 +56,10 @@ func codexAsk(ctx context.Context, prompt string) (string, error) {
 	}
 	chatBusy.Lock()
 	defer chatBusy.Unlock()
+	// the time limit starts after waiting for an earlier question, so a
+	// queued question isn't killed before codex even starts on it
+	ctx, cancel := context.WithTimeout(ctx, chatTimeout)
+	defer cancel()
 	dir, err := os.MkdirTemp("", "orbital-chat-")
 	if err != nil {
 		return "", err
@@ -181,9 +185,8 @@ func (s *server) chat(w http.ResponseWriter, r *http.Request) {
 	if !s.aiAllowed(w, r) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), chatTimeout)
-	defer cancel()
-	reply, err := askModel(ctx, chatPrompt(l, lang, req))
+	// the model's own time limit starts once it takes the question (see codexAsk)
+	reply, err := askModel(r.Context(), chatPrompt(l, lang, req))
 	switch {
 	case errors.Is(err, errNoCodex):
 		writeJSON(w, map[string]any{"error": "codex", "setup": true})
