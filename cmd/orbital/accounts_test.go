@@ -296,3 +296,66 @@ func (b *browser) base() string {
 	}
 	return "http://localhost"
 }
+
+func TestGoogleMakesAccountThenSignsIn(t *testing.T) {
+	s, h := hostedServer(t)
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			w.Write([]byte(`{"access_token":"tok"}`))
+			return
+		}
+		w.Write([]byte(`{"sub":"g-123","email":"Sara@Gmail.com","email_verified":true,"name":"Sara"}`))
+	}))
+	defer fake.Close()
+	g := newGoogleAuth("id", "secret", "https://orbital.example")
+	g.tokenURL, g.userinfoURL, g.client = fake.URL+"/token", fake.URL+"/userinfo", fake.Client()
+	s.accounts.google = g
+
+	signIn := func(invite string) (*httptest.ResponseRecorder, string) {
+		t.Helper()
+		start := httptest.NewRecorder()
+		h.ServeHTTP(start, httptest.NewRequest("GET", "https://orbital.example/auth/google?lang=en&invite="+invite, nil))
+		to, _ := start.Result().Location()
+		if start.Code != 302 || to == nil || to.Query().Get("state") == "" {
+			t.Fatalf("start: %d %v", start.Code, to)
+		}
+		req := httptest.NewRequest("GET", "https://orbital.example/auth/google/callback?code=c&state="+to.Query().Get("state"), nil)
+		for _, c := range start.Result().Cookies() {
+			req.AddCookie(c)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		for _, c := range rec.Result().Cookies() {
+			if c.Name == sessionCookie && c.Value != "" {
+				return rec, c.Value
+			}
+		}
+		return rec, ""
+	}
+
+	if rec, session := signIn("wrong"); session != "" || !strings.Contains(rec.Header().Get("Location"), "auth=invite") {
+		t.Fatalf("new Google account without an invite: %s", rec.Header().Get("Location"))
+	}
+	rec, session := signIn("kepler")
+	if session == "" || rec.Header().Get("Location") != "/" {
+		t.Fatalf("Google sign-up: %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+	b := &browser{t: t, h: h, s: s, cookie: session}
+	if got := profilesOf(t, b); len(got) != 1 || got[0].Name != "Sara" {
+		t.Fatalf("first profile = %+v", got)
+	}
+	// later: the same Google account signs straight in, no invite needed
+	if _, again := signIn(""); again == "" {
+		t.Fatal("returning Google account was not signed in")
+	}
+	if n := len(s.accounts.accounts); n != 1 {
+		t.Fatalf("%d accounts, want 1", n)
+	}
+
+	// started on another name for this host: go to the public one first
+	other := httptest.NewRecorder()
+	s.googleStart(other, httptest.NewRequest("GET", "http://localhost/auth/google?lang=en", nil))
+	if loc := other.Header().Get("Location"); loc != "https://orbital.example/auth/google?lang=en" {
+		t.Fatalf("other host went to %q", loc)
+	}
+}

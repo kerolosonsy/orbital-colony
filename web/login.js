@@ -84,6 +84,7 @@
 
   fetch("/api/auth/me", { headers: { "X-Orbital-Token": TOKEN } }).then((r) => r.json()).then((info) => {
     if (!info.googleEnabled) $("#google-box").hidden = true;
+    if (info.inviteRequired) $("#google-invite-note").hidden = false;
     if (info.inviteRequired === false) {
       $("#f-invite").closest("label").classList.remove("signup-only");
       $("#f-invite").closest("label").hidden = true;

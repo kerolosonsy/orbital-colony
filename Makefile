@@ -6,6 +6,11 @@ ADDR    ?= 127.0.0.1:$(PORT)
 SAVES   ?= saves
 # شاشة الدخول والحسابات شغالة على جهازك كمان. عشان تقفلها: make start PUBLIC=
 PUBLIC  ?= http://$(ADDR)
+# مفاتيح الدخول بـGoogle على جهازك: حطها في .orbital.env (مش بيترفع على git)
+#   GOOGLE_CLIENT_ID=...
+#   GOOGLE_CLIENT_SECRET=...
+-include .orbital.env
+export GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET
 BIN     := ./orbital
 PIDFILE := .orbital.pid
 LOGFILE := .orbital.log

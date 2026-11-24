@@ -82,6 +82,12 @@ func (s *server) googleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g := a.google
+	// the state cookie must be set on the host Google returns to (localhost
+	// and 127.0.0.1 keep separate cookies), so start over there
+	if pub, err := url.Parse(g.redirect); err == nil && pub.Host != r.Host {
+		http.Redirect(w, r, pub.Scheme+"://"+pub.Host+r.URL.RequestURI(), http.StatusFound)
+		return
+	}
 	state := randomHex(16)
 	invite := clipRunes(strings.TrimSpace(r.URL.Query().Get("invite")), 64)
 	lang := "ar"

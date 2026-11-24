@@ -5,3 +5,4 @@
 /backups/
 .orbital.pid
 .orbital.log
+.orbital.env

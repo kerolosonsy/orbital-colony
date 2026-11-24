@@ -35,7 +35,17 @@
    ```bash
    fly secrets set GOOGLE_CLIENT_ID="..." GOOGLE_CLIENT_SECRET="..."
    ```
-زرار "كمّل بحساب Google" بيظهر لوحده لما المفتاحين يتحطوا.
+زرار "كمّل بحساب Google" بيظهر لوحده لما المفتاحين يتحطوا. نفس الزرار بيدخّل اللي عنده حساب، وبيعمل حساب جديد للي أول مرة (بكود دعوة لو التسجيل محتاج دعوة). لو فيه حساب بنفس الإيميل، Google بيتربط بيه.
+
+**على جهازك (`make run` / `make restart`):**
+
+1. في نفس الـ OAuth client زوّد redirect URI تاني: `http://127.0.0.1:7777/auth/google/callback`
+2. اعمل ملف `.orbital.env` جنب الـ Makefile (مش بيترفع على git) وحط فيه:
+   ```
+   GOOGLE_CLIENT_ID=...
+   GOOGLE_CLIENT_SECRET=...
+   ```
+3. شغّل `make restart`.
 
 ## النشر
 
