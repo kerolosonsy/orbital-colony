@@ -108,11 +108,18 @@ func main() {
 		}
 	}
 
+	run := &runner{goBin: goBin, colonyDir: abs}
+	if os.Getenv("ORBITAL_HOST") == "1" {
+		if run.host, err = buildHost(goBin, abs); err != nil {
+			log.Fatal(err)
+		}
+	}
+
 	b := make([]byte, 16)
 	rand.Read(b)
 	web, _ := fs.Sub(orbital.Web, "web")
 	s := &server{
-		run:      &runner{goBin: goBin, colonyDir: abs},
+		run:      run,
 		token:    hex.EncodeToString(b),
 		profiles: profiles,
 		web:      web,
@@ -282,7 +289,7 @@ func writeJSON(w http.ResponseWriter, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-// levelsCache holds the encoded /api/levels payload per language: the level
+// levelsCache holds the encoded /api/levels payload per language and track: the level
 // data never changes while the server runs, and it is ~3.6 MB of JSON.
 var levelsCache sync.Map // lang -> cachedJSON
 
@@ -293,7 +300,13 @@ type cachedJSON struct {
 
 func (s *server) levels(w http.ResponseWriter, r *http.Request) {
 	lang := requestLang(r)
-	entry, ok := levelsCache.Load(lang)
+	track := r.URL.Query().Get("track")
+	if _, _, ok := levels.TrackFor(track); !ok {
+		requestError(w, r, "unknown track", http.StatusNotFound)
+		return
+	}
+	key := lang + "|" + track
+	entry, ok := levelsCache.Load(key)
 	if !ok {
 		body, err := json.Marshal(levelsPayload(r))
 		if err != nil {
@@ -306,7 +319,7 @@ func (s *server) levels(w http.ResponseWriter, r *http.Request) {
 		zw := gzip.NewWriter(&gz)
 		zw.Write(body)
 		zw.Close()
-		entry, _ = levelsCache.LoadOrStore(lang, cachedJSON{body: body, gz: gz.Bytes(), etag: `"` + hex.EncodeToString(sum[:8]) + `"`})
+		entry, _ = levelsCache.LoadOrStore(key, cachedJSON{body: body, gz: gz.Bytes(), etag: `"` + hex.EncodeToString(sum[:8]) + `"`})
 	}
 	cached := entry.(cachedJSON)
 	w.Header().Set("Cache-Control", "no-cache")
@@ -325,8 +338,11 @@ func (s *server) levels(w http.ResponseWriter, r *http.Request) {
 	w.Write(cached.body)
 }
 
+// levelsPayload is the chapters and missions of the requested track
+// (?track=python; Go by default), in the request's language.
 func levelsPayload(r *http.Request) map[string]any {
-	chapters := append([]levels.Chapter(nil), levels.Chapters...)
+	trackChapters, trackLevels, _ := levels.TrackFor(r.URL.Query().Get("track"))
+	chapters := append([]levels.Chapter(nil), trackChapters...)
 	for i := range chapters {
 		chapters[i].Quiz = append([]levels.QuizQuestion(nil), chapters[i].Quiz...)
 		if requestLang(r) == "en" {
@@ -335,8 +351,8 @@ func levelsPayload(r *http.Request) map[string]any {
 			}
 		}
 	}
-	missions := make([]*levels.Level, len(levels.All))
-	for i, l := range levels.All {
+	missions := make([]*levels.Level, len(trackLevels))
+	for i, l := range trackLevels {
 		m := *levelForLang(l, requestLang(r))
 		m.En = nil // already localized above; the client needs only one language
 		if len(m.Steps) > 0 {
@@ -416,16 +432,21 @@ func (s *server) runCode(w http.ResponseWriter, r *http.Request) {
 	}
 	var resp *runResponse
 	var err error
-	if l.Kind == "lab" {
+	switch {
+	case l.Language == "python":
+		resp, err = s.run.RunPython(r.Context(), l, req.Code)
+	case l.Kind == "lab":
 		resp, err = s.run.RunLab(r.Context(), l, req.Files)
-	} else {
+	default:
 		resp, err = s.run.Run(r.Context(), l, req.Code)
 	}
 	if err != nil {
 		requestError(w, r, err.Error(), 500)
 		return
 	}
-	if l.Kind == "lab" {
+	if l.Language != "" {
+		resp.Traceable = false // the step debugger instruments Go source
+	} else if l.Kind == "lab" {
 		resp.Traceable = traceMainPresent(traceProjectFiles(l, req.Code, req.Files))
 	} else if traceLevelSupported(l) {
 		resp.Traceable = resp.Phase == "run" && resp.Trace == nil

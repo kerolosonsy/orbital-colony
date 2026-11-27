@@ -291,6 +291,10 @@ func New(out io.Writer, seed int64) *World {
 	}
 }
 
+// SetExit replaces os.Exit for the end of the mission. colony-host uses it to
+// stop the player program before it exits itself.
+func (w *World) SetExit(exit func(code int)) { w.exit = exit }
+
 // Drone is one drone's state. Drone 0's position and cargo live in
 // World.X, World.Y, World.Z and World.Cargo; others are swapped in while they act.
 type Drone struct {

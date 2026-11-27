@@ -25,6 +25,7 @@ type colonyRunRecord struct {
 }
 
 type colonyRunDetails struct {
+	host             string // colony-host binary, when the program runs beside the simulation
 	env              []string
 	record           colonyRunRecord
 	lang             string

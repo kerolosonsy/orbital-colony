@@ -11,7 +11,6 @@ import (
 	"go/token"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -195,6 +194,7 @@ func (r *runner) buildAndRunTrace(ctx context.Context, dir string, lvl *levels.L
 	if lvl.Race {
 		args = append(args, "-race")
 	}
+	args = append(args, r.buildTags()...)
 	args = append(args, "-o", "trace-program", ".")
 	build := r.goCmd(bctx, dir, args...)
 	build.Stdout, build.Stderr = &limitedBuffer{max: 64 << 10, lang: lang}, &limitedBuffer{max: 64 << 10, lang: lang}
@@ -215,7 +215,7 @@ func (r *runner) executeTrace(ctx context.Context, dir string, lvl *levels.Level
 	}
 	defer traceFile.Close()
 	stdout := &traceStdoutBuffer{}
-	cmd := exec.CommandContext(rctx, filepath.Join(dir, "trace-program"))
+	cmd := r.progCmd(rctx, filepath.Join(dir, "trace-program"))
 	configureProcess(cmd)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "ORBITAL_LANG="+lang, "ORBITAL_LEVEL="+lvl.ID, "ORBITAL_TRACE="+simPath, "ORBITAL_USER_TRACE="+tracePath)

@@ -19,7 +19,7 @@ func TestColonyRunsContentsStatsCapAndNewestFirst(t *testing.T) {
 	c.state.Tick = 50
 	c.state.Earned = 100
 	files := map[string]string{"main.go": "package main\nfunc main(){}", "plan/note.txt": "plan"}
-	details := &colonyRunDetails{lang: "en", record: colonyRunRecord{CodeHash: colonyCodeHash(files)}}
+	details := &colonyRunDetails{host: testHostPath(t), lang: "en", record: colonyRunRecord{CodeHash: colonyCodeHash(files)}}
 	c.active = &colonyRun{details: details}
 	c.beginRun(details)
 	details.record.Started = time.Now().UTC().Add(-2 * time.Minute)
@@ -173,7 +173,7 @@ func TestColonyContractC12RequiresRaceAndRacedReplayKeepsOwnership(t *testing.T)
 			c.state = contractFixture(econ.FindContract("c12-one-ledger"))
 			c.state.Contracts[c.state.Active].Best = best
 			c.state.Levels["market.logistics"] = 3
-			details := &colonyRunDetails{lang: "en"}
+			details := &colonyRunDetails{host: testHostPath(t), lang: "en"}
 			c.beginRun(details)
 			c.active = &colonyRun{details: details}
 			run := c.state.Contracts[c.state.Active]
@@ -207,7 +207,7 @@ func TestColonyContractC12CompletionWaitsForRaceVerdict(t *testing.T) {
 				t.Fatal(err)
 			}
 			c.state = contractFixture(econ.FindContract("c12-one-ledger"))
-			details := &colonyRunDetails{lang: "en"}
+			details := &colonyRunDetails{host: testHostPath(t), lang: "en"}
 			c.beginRun(details)
 			c.active = &colonyRun{details: details}
 			ch, unsubscribe := c.subscribe()

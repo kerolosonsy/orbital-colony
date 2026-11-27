@@ -277,7 +277,7 @@ func (c *colonyGame) start(dir string, lang string, details *colonyRunDetails) e
 	if colonyDebugAvailable(dir) {
 		progPath, debug = filepath.Join(dir, colonyDebugProg), &colonyDebug{}
 	}
-	cmd := exec.CommandContext(context.Background(), progPath)
+	cmd := hostCmd(context.Background(), details.host, progPath)
 	defer func() {
 		if cmd.Process == nil {
 			commandsReader.Close()

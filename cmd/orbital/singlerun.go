@@ -8,7 +8,6 @@ import (
 	"go/token"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -178,7 +177,7 @@ type tracedTwin struct {
 	framePath string
 }
 
-func startTracedTwin(ctx context.Context, progPath string, env []string) *tracedTwin {
+func (r *runner) startTracedTwin(ctx context.Context, progPath string, env []string) *tracedTwin {
 	t := &tracedTwin{}
 	if progPath == "" {
 		return t
@@ -190,7 +189,7 @@ func startTracedTwin(ctx context.Context, progPath string, env []string) *traced
 	}
 	t.framePath, t.simPath = framePath, filepath.Join(dir, "twin-events.jsonl")
 	tctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	cmd := exec.CommandContext(tctx, progPath)
+	cmd := r.progCmd(tctx, progPath)
 	configureProcess(cmd)
 	cmd.Dir = dir
 	twinEnv := make([]string, 0, len(env)+2)

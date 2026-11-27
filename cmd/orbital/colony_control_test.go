@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -145,7 +144,7 @@ func TestControlStopCancelsWorkersAndReleasesAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.state.Levels["sys.control"] = 1
-	if err := c.start(dir, "en", &colonyRunDetails{lang: "en"}); err != nil {
+	if err := c.start(dir, "en", &colonyRunDetails{host: testHostPath(t), lang: "en"}); err != nil {
 		t.Fatal(err)
 	}
 	c.mu.Lock()
@@ -188,12 +187,6 @@ func playControlContract(t *testing.T, r *runner, contract *econ.Contract, proje
 	if failure := r.buildColonyProject(context.Background(), dir, &project); failure != nil {
 		t.Fatal(failure)
 	}
-	if err := os.Rename(filepath.Join(dir, "prog"), filepath.Join(dir, "player")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "prog"), []byte("#!/bin/sh\nexec env ORBITAL_COLONY_UNIT=2ms GORACE=atexit_sleep_ms=0 ./player\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
 	c, err := newColonyGame(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -211,7 +204,7 @@ func playControlContract(t *testing.T, r *runner, contract *econ.Contract, proje
 	}
 	events, unsubscribe := c.subscribe()
 	defer unsubscribe()
-	if err := c.start(dir, "en", &colonyRunDetails{lang: "en"}); err != nil {
+	if err := c.start(dir, "en", &colonyRunDetails{host: testHostPath(t), lang: "en", env: fastColonyEnv}); err != nil {
 		t.Fatal(err)
 	}
 	defer c.stop()
@@ -384,7 +377,7 @@ func TestWarehouseManualStopDuringRestart(t *testing.T) {
 	if err := c.state.Accept("s29-warehouse"); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.start(dir, "en", &colonyRunDetails{lang: "en"}); err != nil {
+	if err := c.start(dir, "en", &colonyRunDetails{host: testHostPath(t), lang: "en"}); err != nil {
 		t.Fatal(err)
 	}
 	defer c.stop()

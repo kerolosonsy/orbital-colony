@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,8 +22,29 @@ func testRunner(t *testing.T) *runner {
 		t.Skip("go toolchain not on PATH")
 	}
 	abs, _ := filepath.Abs("../../colony")
-	return &runner{goBin: goBin, colonyDir: abs}
+	return &runner{goBin: goBin, colonyDir: abs, host: testHostPath(t)}
 }
+
+// testHostPath is the colony-host binary when ORBITAL_HOST=1, built once.
+func testHostPath(t *testing.T) string {
+	if os.Getenv("ORBITAL_HOST") != "1" {
+		return ""
+	}
+	testHostOnce.Do(func() {
+		abs, _ := filepath.Abs("../../colony")
+		testHost, testHostErr = buildHost("go", abs)
+	})
+	if testHostErr != nil {
+		t.Fatal(testHostErr)
+	}
+	return testHost
+}
+
+var (
+	testHostOnce sync.Once
+	testHost     string
+	testHostErr  error
+)
 
 // Every level must be solvable by its reference solution, and every
 // starter program must compile.
@@ -321,5 +343,82 @@ func TestGoalMustHoldWhenProgramEnds(t *testing.T) {
 		if !c.ok && !strings.Contains(resp.Result.Message, "tick 3") {
 			t.Errorf("%d moves: message should say the goal was met at tick 3: %s", c.n, resp.Result.Message)
 		}
+	}
+}
+
+// Every mission with a Python starter must be solvable by its Python
+// reference solution (testdata/solutions/python) on several random maps, and
+// its starter must at least parse, as the Go test asks of Go starters.
+func TestPythonLevelsSolvable(t *testing.T) {
+	if _, err := pythonBin(); err != nil {
+		t.Skip(err)
+	}
+	r := testRunner(t)
+	for _, l := range levels.Python.Levels {
+		t.Run(l.ID, func(t *testing.T) {
+			code, err := os.ReadFile(filepath.Join("testdata", "solutions", "python", l.ID+".py"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 5; i++ { // levels are randomized; try several seeds
+				resp, err := r.RunPython(context.Background(), l, string(code))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !resp.Result.Success {
+					t.Fatalf("solution: %+v\nstderr: %s", resp.Result, resp.Stderr)
+				}
+			}
+			resp, err := r.RunPython(context.Background(), l, l.Starter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp.Failure == "compile" {
+				t.Fatalf("starter does not parse: %s", resp.CompileOutput)
+			}
+		})
+	}
+}
+
+func TestPythonSyntaxErrorIsACompileError(t *testing.T) {
+	if _, err := pythonBin(); err != nil {
+		t.Skip(err)
+	}
+	t.Setenv("FORCE_COLOR", "1") // a terminal-like server must still get plain errors
+	resp, err := testRunner(t).RunPython(context.Background(), levels.Get("1-1-first-signal-py"), "import colony\n\nif True\n    colony.move(colony.EAST)\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Failure != "compile" || len(resp.CompileErrors) != 1 || resp.CompileErrors[0].Line != 3 {
+		t.Fatalf("got %+v %+v", resp.Failure, resp.CompileErrors)
+	}
+}
+
+// A Python run records each executed line, linked to the map events, so the
+// player can replay it step by step as with Go.
+func TestPythonRunHasStepTrace(t *testing.T) {
+	if _, err := pythonBin(); err != nil {
+		t.Skip(err)
+	}
+	code := "import colony\n\nfor i in range(3):\n    colony.move(colony.EAST)\n"
+	resp, err := testRunner(t).RunPython(context.Background(), levels.Get("1-1-first-signal-py"), code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := resp.Trace
+	if tr == nil || !tr.Available || !tr.Synced || !tr.Completed {
+		t.Fatalf("trace: %+v", tr)
+	}
+	moves := 0
+	for i, f := range tr.Frames {
+		if f.File != "main.py" || f.Line < 3 || f.Line > 4 && f.Event != "return" {
+			t.Fatalf("frame %d: %+v", i, f)
+		}
+		if i > 0 && f.Events > tr.Frames[i-1].Events {
+			moves++
+		}
+	}
+	if moves != 3 {
+		t.Fatalf("frames follow %d moves, want 3: %+v", moves, tr.Frames)
 	}
 }

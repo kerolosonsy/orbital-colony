@@ -109,7 +109,6 @@
       <button id="btn-profile" class="tool" title="بدّل أو ضيف لاعب" data-en-title="Switch or add a player"><svg class="ico"><use href="#i-user"/></svg><span data-en="Players">اللاعبين</span></button>
       <button id="btn-lang" class="tool" title="English" data-en-title="العربية"><span class="lang-label" data-en="ع">EN</span><span data-en="العربية">English</span></button>
       <button id="btn-sound" class="tool" title="الصوت" data-en-title="Sound" aria-pressed="true"><svg class="ico"><use href="#i-sound"/></svg><span data-en="Sound">الصوت</span></button>
-      <button id="btn-vscode" class="tool" title="اكتب في VS Code بالـ autocomplete، واللعبة هتشوف كل save" data-en-title="Write in VS Code with autocomplete; the game sees every save"><svg class="ico"><use href="#i-code"/></svg><span class="tool-label">VS Code</span></button>
       <button id="btn-intro" class="tool" title="جولة سريعة في كل حتة في اللعبة" data-en-title="A quick tour of the whole game"><svg class="ico"><use href="#i-target"/></svg><span data-en="Tour of the game">جولة في اللعبة</span></button>
       <div id="account-box" class="account-box" hidden>
         <p id="account-email" class="account-email" dir="ltr"></p>
@@ -121,6 +120,7 @@
       <button id="btn-test" type="button" class="tool small" title="شغّل اختبارات go test" data-en-title="Run go test"><span data-en="Test">اختبر</span></button>
       <button id="btn-vet" type="button" class="tool small" title="افحص الكود بـ go vet" data-en-title="Run go vet"><span data-en="Vet">افحص</span></button>
     </div>
+    <select id="track" class="tool small" title="مسار اللغة: كل لغة ليها فصولها ومهماتها" data-en-title="Language track: each language has its own chapters and missions" aria-label="Language track"><option value="go">Go</option><option value="python">Python</option></select>
     <button id="btn-reset" class="tool" title="ارجع لكود البداية" data-en-title="Back to starter code"><svg class="ico"><use href="#i-reset"/></svg></button>
     <div class="run-group">
       <button id="btn-run" class="run" title="Ctrl/⌘ + Enter"><svg class="ico"><use href="#i-play"/></svg><span>Run</span></button>
@@ -175,7 +175,7 @@
   </section>
 
   <section class="panel editor-panel">
-    <div class="panel-head"><div id="file-tabs" class="tabs"></div><span class="panel-head-end"><span class="save" id="save-state"></span><button id="btn-format" type="button" class="tool small format-btn" title="نسّق الكود بـ gofmt (Shift+Alt+F)" data-en-title="Format with gofmt (Shift+Alt+F)" aria-label="نسّق الكود" data-en-aria="Format code">{ }</button></span></div>
+    <div class="panel-head"><div id="file-tabs" class="tabs"></div><span class="panel-head-end"><span class="save" id="save-state"></span><button id="btn-format" type="button" class="tool small format-btn" title="نسّق الكود بـ gofmt (Shift+Alt+F)" data-en-title="Format with gofmt (Shift+Alt+F)" aria-label="نسّق الكود" data-en-aria="Format code">{ }</button><button id="btn-vscode" type="button" class="tool small vscode-btn" title="اكتب في VS Code بالـ autocomplete، واللعبة هتشوف كل save" data-en-title="Write in VS Code with autocomplete; the game sees every save"><svg class="ico"><use href="#i-code"/></svg><span class="tool-label">VS Code</span></button></span></div>
     <p id="review-notice" class="review-notice hidden" role="status"></p>
     <div id="debugger-toolbar" class="debugger-toolbar" hidden>
       <div id="debugger-controls" class="debugger-controls" hidden>

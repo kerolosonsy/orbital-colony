@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -43,7 +42,7 @@ func playBuildingProgram(t *testing.T, st *econ.State, code string, accept func(
 	defer writer.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, prog)
+	cmd := hostCmd(ctx, testHostPath(t), prog)
 	cmd.Env = append(os.Environ(), "ORBITAL_LANG=en", "ORBITAL_LEVEL=colony", "ORBITAL_COLONY="+save, "ORBITAL_EVENTS_FD=3", "ORBITAL_COLONY_UNIT="+contractUnit.String())
 	cmd.ExtraFiles = []*os.File{writer}
 	var output bytes.Buffer

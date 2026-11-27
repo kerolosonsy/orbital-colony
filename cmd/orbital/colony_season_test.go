@@ -8,7 +8,6 @@ import (
 	"math"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -130,7 +129,7 @@ func playSeason(t *testing.T, prog string, season *econ.Season) float64 {
 	defer reader.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, prog)
+	cmd := hostCmd(ctx, testHostPath(t), prog)
 	cmd.Env = append(os.Environ(), "GORACE=atexit_sleep_ms=0", "ORBITAL_LANG=en", "ORBITAL_LEVEL=colony", "ORBITAL_COLONY="+save, "ORBITAL_EVENTS_FD=3", "ORBITAL_COLONY_UNIT=2ms")
 	cmd.ExtraFiles = []*os.File{writer}
 	var diagnostics bytes.Buffer
@@ -212,7 +211,7 @@ func TestSeasonRunCompletionLeavesMainSaveUntouched(t *testing.T) {
 	}
 	ch, unsubscribe := c.subscribe()
 	defer unsubscribe()
-	if err := c.start(dir, "en", &colonyRunDetails{lang: "en", env: []string{"ORBITAL_COLONY_UNIT=2ms", "GORACE=atexit_sleep_ms=0"}}); err != nil {
+	if err := c.start(dir, "en", &colonyRunDetails{host: testHostPath(t), lang: "en", env: []string{"ORBITAL_COLONY_UNIT=2ms", "GORACE=atexit_sleep_ms=0"}}); err != nil {
 		t.Fatal(err)
 	}
 	c.mu.Lock()

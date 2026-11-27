@@ -60,6 +60,10 @@ type runner struct {
 	goBin     string
 	colonyDir string
 	plainOnly bool // tests: never instrument (single run off)
+	// host is the colony-host binary. When set, missions build with
+	// -tags orbital_remote and run beside the simulation instead of with it
+	// inside (ORBITAL_HOST=1).
+	host string
 }
 
 var errLine = regexp.MustCompile(`^\.?/?([\w./-]+\.go):(\d+):(\d+): (.*)$`)
@@ -124,6 +128,7 @@ func (r *runner) Run(ctx context.Context, lvl *levels.Level, code string) (*runR
 	if lvl.Race {
 		args = append(args, "-race")
 	}
+	args = append(args, r.buildTags()...)
 	build := r.goCmd(bctx, dir, append(args, ".")...)
 	build.Stdout, build.Stderr = bout, bout
 	// The plain build stays the judge of the learner's code (the recorder
@@ -159,14 +164,25 @@ func (r *runner) Run(ctx context.Context, lvl *levels.Level, code string) (*runR
 	// Missing concepts don't stop the run: seeing what the code actually
 	// does (a race, a hang) teaches more than a refusal.
 	resp.Missing = checkRequirements(code, lvl.Requires, lang)
+	return r.play(ctx, lvl, dir, resp, instrumentedProg, r.host, nil, filepath.Join(dir, "prog"))
+}
+
+// play runs the program argv for lvl, beside the simulation when host is
+// set, and judges the mission from its trace. instrumentedProg, when set, is
+// a Go debugger twin run alongside for the trace frames. env is added to the
+// program's environment.
+func (r *runner) play(ctx context.Context, lvl *levels.Level, dir string, resp *runResponse, instrumentedProg, host string, env []string, argv ...string) (*runResponse, error) {
+	lang := contextLang(ctx)
 	resp.Phase = "run"
 	rctx, rcancel := context.WithTimeout(ctx, 10*time.Second)
 	defer rcancel()
 	trace := filepath.Join(dir, "trace.jsonl")
-	prog := exec.CommandContext(rctx, filepath.Join(dir, "prog"))
+	prog := hostCmd(rctx, host, argv[0], argv[1:]...)
 	configureProcess(prog)
 	prog.Dir = dir
-	prog.Env = append(os.Environ(), "ORBITAL_LANG="+lang, "ORBITAL_LEVEL="+lvl.ID, "ORBITAL_TRACE="+trace)
+	// PYTHON_COLORS=0: plain tracebacks, which the judge and error lines parse.
+	prog.Env = append(os.Environ(), "ORBITAL_LANG="+lang, "ORBITAL_LEVEL="+lvl.ID, "ORBITAL_TRACE="+trace, "PYTHON_COLORS=0")
+	prog.Env = append(prog.Env, env...)
 	// Both runs get the same world: the plain program is scored, the
 	// instrumented twin only supplies the debugger frames.
 	seed, seeded := ctx.Value(reviewSeedKey{}).(int64)
@@ -176,7 +192,7 @@ func (r *runner) Run(ctx context.Context, lvl *levels.Level, code string) (*runR
 	if seeded {
 		prog.Env = append(prog.Env, "ORBITAL_SEED="+strconv.FormatInt(seed, 10))
 	}
-	twin := startTracedTwin(ctx, instrumentedProg, prog.Env)
+	twin := r.startTracedTwin(ctx, instrumentedProg, prog.Env)
 	defer twin.stop()
 	stdout, stderr := &limitedBuffer{max: 64 << 10, lang: contextLang(ctx)}, &limitedBuffer{max: 64 << 10, lang: contextLang(ctx)}
 	prog.Stdout, prog.Stderr = stdout, stderr
@@ -271,7 +287,7 @@ func (r *runner) Run(ctx context.Context, lvl *levels.Level, code string) (*runR
 		resp.Result.Message = last.Msg
 	case errors.Is(rctx.Err(), context.DeadlineExceeded):
 		resp.Result.Message = tr(lang, "البرنامج فضل شغال أكتر من 10 ثواني. غالباً عندك حلقة لا نهائية مفيهاش أوامر للدرون.", "The program ran for more than 10 seconds. Check for an endless loop with no drone commands.")
-	case runErr != nil && (strings.Contains(resp.Stderr, "panic:") || strings.Contains(resp.Stderr, "fatal error:")):
+	case runErr != nil && crashed(resp.Stderr):
 		resp.Result.Message = tr(lang, "البرنامج وقع (panic). بص على الـ Console.", "The program crashed (panic). Check the Console.")
 	case len(resp.Missing) > 0 && last.Op != "fail":
 		resp.Result.Message = tr(lang, "البرنامج خلص، بس المهمة لسه متحققتش. وكمان المهمة دي محتاجة مفاهيم معيّنة (تحت).", "The program finished, but the mission is incomplete. It also needs the concepts listed below.")
@@ -289,7 +305,7 @@ func (r *runner) Run(ctx context.Context, lvl *levels.Level, code string) (*runR
 		resp.Result.Message = tr(lang, "الدرون خلّص المهمة 👏 بس لازم تحلها باستخدام المفاهيم المطلوبة:", "The drone completed the mission 👏 but your solution must use the required concepts:")
 	}
 	if !resp.Result.Success {
-		if resp.Race || errors.Is(rctx.Err(), context.DeadlineExceeded) || runErr != nil && (strings.Contains(resp.Stderr, "panic:") || strings.Contains(resp.Stderr, "fatal error:")) {
+		if resp.Race || errors.Is(rctx.Err(), context.DeadlineExceeded) || runErr != nil && crashed(resp.Stderr) {
 			resp.Failure = "runtime"
 		} else {
 			resp.Failure = "check"
@@ -350,4 +366,10 @@ func (l *limitedBuffer) String() string {
 		return l.buf.String() + tr(lang, "\n…(الناتج اتقص)\n", "\n…(output truncated)\n") + string(l.tail)
 	}
 	return l.buf.String()
+}
+
+// crashed reports a program that died with a Go panic or runtime error, or a
+// Python exception.
+func crashed(stderr string) bool {
+	return strings.Contains(stderr, "panic:") || strings.Contains(stderr, "fatal error:") || strings.Contains(stderr, "Traceback (most recent call last):")
 }

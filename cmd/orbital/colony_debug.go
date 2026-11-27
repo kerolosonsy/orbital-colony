@@ -68,7 +68,8 @@ func (r *runner) buildColonyDebug(ctx context.Context, dir string, project *colo
 		return done
 	}
 	go func() {
-		build := r.goCmd(ctx, debugDir, "build", "-o", filepath.Join(dir, colonyDebugProg), ".")
+		args := append([]string{"build", "-o", filepath.Join(dir, colonyDebugProg)}, r.buildTags()...)
+		build := r.goCmd(ctx, debugDir, append(args, ".")...)
 		out := &limitedBuffer{max: 16 << 10}
 		build.Stdout, build.Stderr = out, out
 		done <- runCommand(build) == nil

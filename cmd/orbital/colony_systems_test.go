@@ -41,7 +41,7 @@ func TestSystemsSurvivePlayerRestarts(t *testing.T) {
 	}
 	events, unsubscribe := c.subscribe()
 	defer unsubscribe()
-	if err := c.start(dir, "en", &colonyRunDetails{lang: "en", env: []string{"ORBITAL_COLONY_UNIT=2ms", "GORACE=atexit_sleep_ms=0"}}); err != nil {
+	if err := c.start(dir, "en", &colonyRunDetails{host: testHostPath(t), lang: "en", env: []string{"ORBITAL_COLONY_UNIT=2ms", "GORACE=atexit_sleep_ms=0"}}); err != nil {
 		t.Fatal(err)
 	}
 	defer c.stop()

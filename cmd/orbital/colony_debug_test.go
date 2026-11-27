@@ -66,6 +66,11 @@ func TestColonyLiveDebuggerPausesStepsAndContinues(t *testing.T) {
 	if live.Line <= 0 || live.Func == "" {
 		t.Fatalf("live frame without position: %+v", live)
 	}
+	// Pause inside visit: a loop header reports its line twice (init, then
+	// condition), so a pause that lands there can step to the same frame.
+	for live.Func != "visit" {
+		live = nextDebugFrame(t, ch, false, 20*time.Second)
+	}
 	if got := colonyRequest(t, s.colonyDebugCommand, `{"cmd":"pause"}`); got.Code != 200 {
 		t.Fatalf("pause: %d %s", got.Code, got.Body)
 	}

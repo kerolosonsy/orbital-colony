@@ -63,17 +63,15 @@ func prepareArchiveContract(t *testing.T, c *colonyGame, id string) {
 	}
 }
 
+// fastColonyEnv runs the open colony on the test clock.
+var fastColonyEnv = []string{"ORBITAL_COLONY_UNIT=2ms", "GORACE=atexit_sleep_ms=0"}
+
 func startFastSystemProgram(t *testing.T, c *colonyGame, prog string) {
 	t.Helper()
+	// The fast clock goes in the environment, not a wrapper script, so it also
+	// reaches colony-host when the simulation runs there.
 	dir := filepath.Dir(prog)
-	if err := os.Rename(prog, filepath.Join(dir, "player")); err != nil {
-		t.Fatal(err)
-	}
-	wrapper := "#!/bin/sh\nexport ORBITAL_COLONY_UNIT=2ms\nexport GORACE=atexit_sleep_ms=0\nexec ./player\n"
-	if err := os.WriteFile(prog, []byte(wrapper), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.start(dir, "en", &colonyRunDetails{lang: "en"}); err != nil {
+	if err := c.start(dir, "en", &colonyRunDetails{host: testHostPath(t), lang: "en", env: fastColonyEnv}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(c.stop)
