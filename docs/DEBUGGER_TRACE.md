@@ -94,3 +94,33 @@ worker's in-flight chunk and the index are counted too. `performance.memory`
 only shrinks the window further when the heap grows past the budget. The
 chunks farthest from the current step are evicted first; one decoded copy per
 chunk is kept.
+
+## Browser copy (IndexedDB)
+
+Three levels, looked up in order for every chunk:
+
+1. **Memory**: the decoded window above.
+2. **IndexedDB** (`web/trace-local.js`): every chunk the page fetched,
+   kept as the server's gzip bytes and checked against its sha256 each time
+   it is read (a bad chunk is dropped and fetched again).
+3. **Server**: the whole recording until the browser has its own.
+
+When a recording is finished (and, for a Run, the server has confirmed it
+matches the scored run), the page copies the missing chunks one at a time in
+the background, never holding the whole trace. Once every chunk is stored
+and verified, the debugger switches to the copy: seek, Continue, ticks and
+variable history run in the browser with the same rules and index skipping
+as the server (each chunk's index entry carries `lines` and `md`), the
+heartbeat stops and the server's copy is deleted.
+
+| local limit | value |
+|---|---|
+| storage | 10% of the origin's quota, at most 100MB (32MB when unknown) |
+| copies kept | 3; one untouched for 10 minutes is deleted |
+| making room | only copies untouched for a minute give way |
+
+The copy lives as long as the debugger: closing it or a new run deletes it.
+If IndexedDB is missing or fails (private browsing, quota, eviction) the
+layer turns off and the server path carries on. If the browser drops part of
+a copy after the server's was deleted, the debugger shows the "recording
+expired, run again" message.

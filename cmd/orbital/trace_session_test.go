@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -489,7 +490,50 @@ func main() {
 	for _, c := range chunks {
 		raw = append(raw, readChunkJSON(t, sess, c.Number))
 	}
-	data, err := json.MarshalIndent(map[string]any{"frames": allChunkFrames(t, sess), "chunks": raw}, "", " ")
+	// the server's answers, which the browser's copy must repeat
+	frames := allChunkFrames(t, sess)
+	var breaks []string
+	seenKey := map[string]bool{}
+	for i := range frames {
+		key := traceFile(&frames[i]) + ":" + strconv.Itoa(frames[i].Line)
+		if !seenKey[key] {
+			seenKey[key] = true
+			if len(seenKey)%3 == 0 {
+				breaks = append(breaks, key)
+			}
+		}
+	}
+	type seekCase struct {
+		Req  traceSeekRequest  `json:"req"`
+		Resp traceSeekResponse `json:"resp"`
+	}
+	type historyCase struct {
+		Index   int64               `json:"index"`
+		Name    string              `json:"name"`
+		Entries []traceHistoryEntry `json:"entries"`
+		Partial bool                `json:"partial"`
+	}
+	var seeks []seekCase
+	var histories []historyCase
+	for i := range frames {
+		f := &frames[i]
+		for _, kind := range []string{"into", "over", "out", "break"} {
+			req := traceSeekRequest{From: int64(i), Kind: kind, Breaks: breaks, Goroutine: traceGoroutine(f), Depth: f.Depth}
+			resp, err := sess.seek(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			seeks = append(seeks, seekCase{req, resp})
+		}
+		for _, v := range f.Variables {
+			entries, partial, err := sess.history(int64(i), v.Name, 200, 300)
+			if err != nil {
+				t.Fatal(err)
+			}
+			histories = append(histories, historyCase{int64(i), v.Name, entries, partial})
+		}
+	}
+	data, err := json.MarshalIndent(map[string]any{"frames": frames, "chunks": raw, "index": chunks, "seeks": seeks, "histories": histories}, "", " ")
 	if err != nil {
 		t.Fatal(err)
 	}

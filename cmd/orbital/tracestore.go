@@ -110,14 +110,15 @@ func newTraceStore(limits traceLimits) (*traceStore, error) {
 }
 
 type traceChunkMeta struct {
-	Number   int    `json:"i"`
-	Start    int64  `json:"start"`
-	Count    int    `json:"n"`
-	Raw      int    `json:"raw"`
-	Bytes    int    `json:"bytes"`
-	Sha256   string `json:"sha"`
-	lines    map[string]int64
-	minDepth map[int]int
+	Number int    `json:"i"`
+	Start  int64  `json:"start"`
+	Count  int    `json:"n"`
+	Raw    int    `json:"raw"`
+	Bytes  int    `json:"bytes"`
+	Sha256 string `json:"sha"`
+	// the browser repeats the index skipping when it debugs from its own copy
+	Lines    map[string]int64 `json:"lines"` // "file:line" -> first step on it
+	MinDepth map[int]int      `json:"md"`    // goroutine -> lowest call depth
 	depths   []int
 }
 
@@ -352,7 +353,7 @@ func (s *traceSession) publish(b *traceChunkBuilder) (string, error) {
 	s.bytes += size
 	s.chunks = append(s.chunks, traceChunkMeta{
 		Number: b.number, Start: b.start, Count: b.count, Raw: len(raw), Bytes: int(size), Sha256: hex.EncodeToString(sum[:]),
-		lines: b.lines, minDepth: b.minDepth, depths: b.depthSamples(32),
+		Lines: b.lines, MinDepth: b.minDepth, depths: b.depthSamples(32),
 	})
 	s.total = b.start + int64(b.count)
 	for g := range b.goroutines {

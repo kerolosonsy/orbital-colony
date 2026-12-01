@@ -172,7 +172,33 @@ const TraceDecode = (() => {
   // estimateBytes: what a decoded chunk costs in memory, from its JSON size.
   const estimateBytes = (raw) => Math.ceil(Number(raw || 0) * 3) + 4096;
 
-  return { decodeChunk, fromCheckpoint, apply, query, stateAt, emptyState, estimateBytes };
+  // obtain gets one chunk, from gzip bytes at hand (the browser's own copy)
+  // or from the server; checks its sha256 and decodes it unless decode is
+  // false. keep returns the gzip bytes too, for the browser's copy.
+  async function obtain({ url, headers, sha, gz, decode = true, keep = false }) {
+    const canGunzip = typeof DecompressionStream === "function";
+    let plain = null;
+    if (!gz) {
+      const res = await fetch(canGunzip ? url : url + "?plain=1", { headers });
+      if (res.status === 410) throw Object.assign(new Error("expired"), { expired: true });
+      if (res.status === 429) throw Object.assign(new Error("busy"), { retry: true });
+      if (!res.ok) throw new Error(String(res.status));
+      if (canGunzip) gz = await res.arrayBuffer();
+      else plain = await res.arrayBuffer();
+    }
+    if (!plain) {
+      if (!canGunzip) throw new Error("gunzip unavailable");
+      plain = await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+    }
+    if (sha && globalThis.crypto?.subtle) {
+      const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", plain))].map((b) => b.toString(16).padStart(2, "0")).join("");
+      if (digest !== sha) throw Object.assign(new Error("checksum"), { checksum: true });
+    }
+    const chunk = decode ? decodeChunk(JSON.parse(new TextDecoder().decode(plain))) : null;
+    return { chunk, compressed: keep && gz ? gz : null };
+  }
+
+  return { decodeChunk, fromCheckpoint, apply, query, stateAt, emptyState, estimateBytes, obtain };
 })();
 
 globalThis.TraceDecode = TraceDecode;

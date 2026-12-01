@@ -60,8 +60,8 @@ type traceMetaResponse struct {
 }
 
 // traceSessionMeta: GET ?from=N[&wait=1] — the session and its chunks from
-// N on. With wait=1 a recording session answers when something changes (or
-// after 15s).
+// N on. With wait=1 a session still recording, or still being checked
+// against the scored run, answers when something changes (or after 15s).
 func (s *server) traceSessionMeta(w http.ResponseWriter, r *http.Request) {
 	sess := s.traceSession(w, r, true)
 	if sess == nil {
@@ -71,7 +71,7 @@ func (s *server) traceSessionMeta(w http.ResponseWriter, r *http.Request) {
 	from = max(0, from)
 	if r.URL.Query().Get("wait") == "1" {
 		sess.mu.Lock()
-		waiting := sess.state == traceRecording && len(sess.chunks) <= from
+		waiting := len(sess.chunks) <= from && (sess.state == traceRecording || sess.sync == "pending")
 		changed := sess.changed
 		sess.mu.Unlock()
 		if waiting {
@@ -375,7 +375,7 @@ func (sess *traceSession) seek(req traceSeekRequest) (traceSeekResponse, error) 
 			case "break":
 				best := int64(-1)
 				for k := range keys {
-					if at, ok := c.lines[k]; ok && (best < 0 || at < best) {
+					if at, ok := c.Lines[k]; ok && (best < 0 || at < best) {
 						best = at
 					}
 				}
@@ -384,7 +384,7 @@ func (sess *traceSession) seek(req traceSeekRequest) (traceSeekResponse, error) 
 				}
 				continue
 			case "over", "out":
-				d, ok := c.minDepth[req.Goroutine]
+				d, ok := c.MinDepth[req.Goroutine]
 				if !ok || (req.Kind == "over" && d > req.Depth) || (req.Kind == "out" && d >= req.Depth) {
 					continue
 				}
@@ -421,7 +421,7 @@ func (s *server) traceSessionTicks(w http.ResponseWriter, r *http.Request) {
 	ticks := []int64{}
 	for _, c := range chunks {
 		for _, k := range req.Breaks {
-			if at, ok := c.lines[k]; ok {
+			if at, ok := c.Lines[k]; ok {
 				ticks = append(ticks, at)
 			}
 		}
