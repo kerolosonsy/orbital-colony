@@ -571,6 +571,7 @@ gutter.addEventListener("click", (event) => {
 });
 InlineDebugger.bind({
   requestTrace: (payload, signal) => api("/api/trace", payload, null, signal),
+  headers: () => HEADERS,
   getFile: () => S.file,
   showFile,
   renderEditor,
@@ -2082,6 +2083,13 @@ function startDebugRun(level, r, paused) {
     onEnd: () => revealDebugRun(false),
     onExit: () => revealDebugRun(false),
     onClear: dropDebugRun,
+    // a large recording is checked against the scored run when it ends
+    onUnsynced: () => {
+      const run = dbgRun;
+      if (!run) return;
+      revealDebugRun(false); // the map shows the run's real end, then judges
+      run.unsynced = true;
+    },
   });
 }
 function quietly(fn) {
@@ -2091,7 +2099,7 @@ function quietly(fn) {
 }
 function seekMap(target) {
   const run = dbgRun;
-  if (!run || !W) return;
+  if (!run || !W || run.unsynced) return;
   const n = Math.max(run.base, Math.min(Number(target) || 0, run.list.length));
   if (n < run.applied) {
     // going back: rebuild the world up to the step without sound or logs
@@ -2272,10 +2280,16 @@ async function run(opts = {}) {
     if (r.runtimeTip) logErrorHelp(r.runtimeTip, r.runtimeTipCause, r.runtimeTipCheck);
     markPanicLine(level, r);
     log(T("الدرون شغال…", "Drone running…"), "c-info");
-    if (r.trace?.available && r.trace.synced && r.trace.frames?.length) {
+    // A large recording (session) is debugged only when asked: Step, or a
+    // breakpoint to stop at. A plain Run just plays the map, so it never
+    // walks hundreds of thousands of steps first.
+    const largeRun = !!r.trace?.session;
+    const debugging = !!opts.paused || (store.pref("debugBreakpoints")?.[level.id] || []).length > 0;
+    if (r.trace?.available && r.trace.synced && (r.trace.frames?.length || r.trace.session) && (!largeRun || debugging)) {
       startDebugRun(level, r, !!opts.paused);
       return;
     }
+    if (largeRun) fetch(`/api/trace/s/${encodeURIComponent(r.trace.session.id)}`, { method: "DELETE", headers: HEADERS }).catch(() => {});
     await new Promise((res) => startPlayback(r.events, res));
     if (me !== runId) return;
     await new Promise((res) => setTimeout(res, SETTLE_MS));

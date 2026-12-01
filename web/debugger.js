@@ -14,7 +14,7 @@ const InlineDebugger = (() => {
     return {
       begin(traceResponse) {
         response = traceResponse || null;
-        active = !!response?.available && !!response.frames?.length;
+        active = !!response?.available && (!!response.frames?.length || !!response.session);
       },
       edit() {
         response = null;
@@ -80,6 +80,70 @@ const InlineDebugger = (() => {
       if (keys.has(breakpointKey(frames[next].file || "main.go", frames[next].line))) return set(next);
     }
     return set(frames.length - 1);
+  }
+
+  // createRemoteStepper walks a recording kept on the server (TraceWindow):
+  // same controls as createStepper, but a step may have to be loaded first,
+  // and Over/Out/Continue are searched on the server.
+  function createRemoteStepper(source, onChange, onWait = () => {}) {
+    let index = 0;
+    let token = 0;
+    let waiting = null; // a search that needs steps not recorded yet
+    const total = () => source.total;
+    const set = (next) => {
+      waiting = null;
+      index = Math.max(0, Math.min(Math.max(0, total() - 1), Number(next) || 0));
+      source.setCurrent(index);
+      const ready = source.frame(index);
+      const my = ++token;
+      if (ready) { onChange(ready, index); return ready; }
+      onWait("loading");
+      source.ensure(index).then((frame) => { if (my === token && frame) onChange(frame, index); })
+        .catch((error) => { if (my === token) onWait(error.expired ? "expired" : "failed"); });
+      return null;
+    };
+    const search = (body) => {
+      const my = ++token;
+      const from = index;
+      onWait("searching");
+      return source.seek({ from, ...body }).then((found) => {
+        if (my !== token) return;
+        if (found.status === "pending") { waiting = body; onWait("pending"); return; }
+        set(found.index);
+      }).catch((error) => { if (my === token) onWait(error.expired ? "expired" : "failed"); });
+    };
+    const frameNow = () => source.frame(index);
+    return {
+      remote: true,
+      get index() { return index; },
+      get frame() { return frameNow(); },
+      get waiting() { return waiting; },
+      set,
+      restart() { return set(0); },
+      back() { return set(index - 1); },
+      into() {
+        if (index + 1 < total()) return set(index + 1);
+        if (source.recording) { waiting = { kind: "into" }; onWait("pending"); }
+        return null;
+      },
+      over() {
+        const from = frameNow();
+        return from && search({ kind: "over", goroutine: frameGoroutine(from), depth: Number(from.depth || 0) });
+      },
+      out() {
+        const from = frameNow();
+        return from && search({ kind: "out", goroutine: frameGoroutine(from), depth: Number(from.depth || 0) });
+      },
+      continueTo(breakpoints) { return search({ kind: "break", breaks: [...(breakpoints || [])] }); },
+      // retry runs a search that waited for more steps (the recording grew).
+      retry() {
+        if (!waiting) return;
+        const body = waiting;
+        waiting = null;
+        if (body.kind === "into") { if (index + 1 < total()) set(index + 1); else if (source.recording) waiting = body; return; }
+        search(body);
+      },
+    };
   }
 
   function sameGoroutine(left, right) {
@@ -213,6 +277,12 @@ const InlineDebugger = (() => {
   let speed = 1;
   let userCollapsed = false;
   let lastStdoutOffset = 0;
+  // remote: a recording too large to send at once (TraceWindow session)
+  let remote = null;
+  let remoteView = null; // { index, view } derived state at the shown step
+  let remoteTicks = { key: "", ticks: [] };
+  let remoteUnsynced = false;
+  let history = null; // { name, index, entries, partial } shown under the locals
 
   const labels = {
     restart: ["إعادة من الأول", "Restart"], back: ["خطوة لورا", "Step back"], into: ["ادخل جوه الدالة", "Step into"],
@@ -313,7 +383,12 @@ const InlineDebugger = (() => {
     hooks = options;
     endFired = false;
     acceptTraceResponse(traceResponse);
-    if (options.autoplay && session.active) startPlay();
+    if (options.autoplay && session.active) {
+      // a large recording runs to the first breakpoint instead of crawling
+      const breakpoints = callbacks.getBreakpoints?.(levelID) || [];
+      if (remote && breakpoints.length) stepper.continueTo(breakpoints);
+      else startPlay();
+    }
   }
 
   function startLive(levelIDForTrace, send) {
@@ -352,13 +427,14 @@ const InlineDebugger = (() => {
   function finishNow() {
     if (!stepper || !session.active) return;
     stopPlay();
-    stepper.set(response.frames.length - 1);
+    stepper.set(currentTotal() - 1);
   }
 
   function acceptTraceResponse(traceResponse) {
     response = traceResponse || {};
     responseStdoutBytes = new TextEncoder().encode(String(response.stdout || ""));
     if (!response.available) return showUnavailableTrace();
+    if (response.session && typeof TraceWindow !== "undefined") return showRemoteTrace();
     session.begin(response);
     showAvailableTrace();
   }
@@ -381,6 +457,79 @@ const InlineDebugger = (() => {
     if (!frames.length) return showEmptyTrace();
     setStatus(traceStatus(response));
     stepper.restart();
+  }
+
+  function showRemoteTrace() {
+    remote = TraceWindow.open(response.session, { headers: callbacks.headers?.() || {}, onUpdate: onRemoteUpdate, onExpired: onRemoteExpired });
+    response.frames = [];
+    session.begin(response);
+    stepper = createRemoteStepper(remote, renderFrame, onRemoteWait);
+    elements.toolbar.hidden = false;
+    elements.controls.hidden = false;
+    elements.panel.hidden = false;
+    setFocus(true);
+    if (!userCollapsed) setCollapsed(matchMedia("(max-width: 760px)").matches);
+    elements.order.hidden = true;
+    setStatus(remoteStatus());
+    stepper.restart();
+  }
+
+  function onRemoteUpdate(source) {
+    if (source !== remote) return;
+    response.stdout = source.meta.stdout || "";
+    response.stdoutTruncated = !!source.meta.stdoutTruncated;
+    response.completed = !!source.meta.programCompleted;
+    responseStdoutBytes = new TextEncoder().encode(String(response.stdout));
+    elements.order.hidden = (source.meta.goroutines || 1) < 2;
+    elements.order.textContent = translate("ترتيب goroutines المعروض واحد من الترتيبات الممكنة.", "The goroutine order shown is one possible order.");
+    if (!source.recording) remoteTicks.key = "";
+    if (source.meta.sync === "failed" && !remoteUnsynced) {
+      // the recorded copy did not match the scored run: the map stops following
+      remoteUnsynced = true;
+      hooks.onUnsynced?.();
+    }
+    stepper?.retry?.();
+    if (stepper && source.frame(stepper.index)) renderStepControls(stepper.index, currentTotal());
+    renderTimeline(stepper?.index || 0);
+    if (!stepper?.waiting) setStatus(remoteStatus());
+  }
+
+  function onRemoteExpired() {
+    const expiredSession = remote;
+    if (!expiredSession) return;
+    stopPlay();
+    showReason(translate("التسجيل ده انتهت صلاحيته على السيرفر. شغّل الكود تاني عشان تسجّل من جديد.", "This recording expired on the server. Run the code again to record it again."));
+  }
+
+  function onRemoteWait(kind) {
+    if (kind === "expired") return onRemoteExpired();
+    if (kind === "loading") return setStatus(translate("بنحمّل الخطوات…", "Loading steps…"));
+    if (kind === "searching") return setStatus(translate("بندوّر…", "Searching…"));
+    if (kind === "pending") return setStatus(translate("لسه بنسجّل؛ هنكمّل أول ما الخطوات الجاية تتسجل…", "Still recording; this continues as soon as the next steps are recorded…"));
+    setStatus(translate("مقدرناش نحمّل الخطوات دي. جرّب تاني.", "These steps could not be loaded. Try again."));
+  }
+
+  function remoteStatus() {
+    if (!remote) return "";
+    const meta = remote.meta;
+    const count = Number(meta.total || 0).toLocaleString();
+    const reasons = {
+      steps: translate("التسجيل وقف عند أقصى عدد خطوات مسموح؛ اللي اتسجل متاح كله.", "Recording stopped at the step limit; everything recorded is available."),
+      size: translate("التسجيل وقف لأن حجمه وصل للحد؛ اللي اتسجل متاح كله.", "Recording stopped at the size limit; everything recorded is available."),
+      time: translate("التسجيل وقف لأن وقته وصل للحد؛ اللي اتسجل متاح كله.", "Recording stopped at the time limit; everything recorded is available."),
+      storage: translate("مساحة السيرفر اتملت فالتسجيل وقف؛ اللي اتسجل متاح كله.", "Server storage is full, so recording stopped; everything recorded is available."),
+      frame: translate("خطوة كانت أكبر من المسموح فالتسجيل وقف عندها.", "A step was larger than allowed, so recording stopped there."),
+    };
+    if (meta.sync === "failed") return translate("النسخة المتسجلة مطلعتش زي التشغيل اللي اتقيّم، فالخريطة مش هتمشي مع الخطوات.", "The recorded copy did not match the scored run, so the map does not follow these steps.");
+    if (meta.state === "recording") return translate(`لسه بنسجّل… ${count} خطوة لحد دلوقتي.`, `Still recording… ${count} steps so far.`);
+    if (meta.state === "truncated") return reasons[meta.reason] || translate("التسجيل وقف بدري؛ اللي اتسجل متاح.", "Recording stopped early; the recorded steps are available.");
+    if (meta.state === "failed") return translate("التسجيل وقف بسبب مشكلة في السيرفر؛ اللي اتسجل متاح.", "Recording stopped because of a server problem; the recorded steps are available.");
+    if (meta.state === "cancelled") return translate("التسجيل اتلغى.", "The recording was cancelled.");
+    return traceStatus(response);
+  }
+
+  function currentTotal() {
+    return remote ? remote.total : (response?.frames?.length || 0);
   }
 
   function setGoroutineNote(frames) {
@@ -453,6 +602,12 @@ const InlineDebugger = (() => {
 
   function resetSession() {
     stopPlay();
+    remote?.close();
+    remote = null;
+    remoteView = null;
+    remoteTicks = { key: "", ticks: [] };
+    remoteUnsynced = false;
+    history = null;
     lastStdoutOffset = 0;
     request?.abort();
     request = null;
@@ -529,7 +684,7 @@ const InlineDebugger = (() => {
   }
 
   function playInterval() {
-    const total = response?.frames?.length || 1;
+    const total = currentTotal() || 1;
     // a typical mission plays in a few seconds: not slow, still readable
     const base = Math.max(60, Math.min(400, 5000 / total));
     return base / speed;
@@ -537,7 +692,7 @@ const InlineDebugger = (() => {
 
   function togglePlay() {
     if (playTimer) return stopPlay();
-    if (stepper.index >= response.frames.length - 1) stepper.restart();
+    if (stepper.index >= currentTotal() - 1 && !remote?.recording) stepper.restart();
     startPlay();
   }
 
@@ -545,11 +700,16 @@ const InlineDebugger = (() => {
     if (!stepper) return;
     setPlaying(true);
     playTimer = setInterval(() => {
+      if (remote && !remote.frame(stepper.index)) return; // still loading: wait
+      if (remote?.recording && stepper.index >= currentTotal() - 1) return; // wait for more steps
       const before = stepper.index;
-      const frame = stepper.into();
+      const keysNow = callbacks.getBreakpoints?.(levelID) || [];
+      // without breakpoints a large recording plays in strides (about 400 ticks)
+      const stride = remote && !keysNow.length ? Math.max(1, Math.floor(currentTotal() / 400)) : 1;
+      const frame = stride > 1 ? stepper.set(Math.min(currentTotal() - 1, stepper.index + stride)) : stepper.into();
       const keys = new Set(callbacks.getBreakpoints?.(levelID) || []);
       const atBreak = frame && keys.has(breakpointKey(frame.file || "main.go", frame.line));
-      if (stepper.index === before || stepper.index >= response.frames.length - 1 || atBreak) stopPlay();
+      if (stepper.index === before || (stepper.index >= currentTotal() - 1 && !remote?.recording) || atBreak) stopPlay();
     }, playInterval());
   }
 
@@ -587,6 +747,7 @@ const InlineDebugger = (() => {
   function renderTimeline(index) {
     const svg = document.querySelector("#debugger-depth");
     if (!svg || !response || live) return;
+    if (remote) return renderRemoteTimeline(svg, index);
     const frames = response.frames;
     const n = frames.length;
     const W = 1000, H = 26;
@@ -608,20 +769,63 @@ const InlineDebugger = (() => {
     cursor.setAttribute("x2", x(index).toFixed(1));
   }
 
+  // The whole recording is not in memory: the server sends a depth profile
+  // (at most one point per pixel) and where the breakpoints hit.
+  function renderRemoteTimeline(svg, index) {
+    const n = Math.max(1, currentTotal());
+    const W = 1000, H = 26;
+    const points = remote.depth || [];
+    const maxDepth = Math.max(1, ...points.map((p) => p[1]));
+    const x = (i) => (n < 2 ? 0 : (i / (n - 1)) * W);
+    const y = (d) => H - 3 - (Number(d || 0) / maxDepth) * (H - 8);
+    const shape = `${n}:${points.length}`;
+    if (svg.dataset.frames !== shape) {
+      let d = `M0 ${H}`;
+      for (const [step, depth] of points) d += ` L${x(step).toFixed(1)} ${y(depth).toFixed(1)}`;
+      d += ` L${W} ${H} Z`;
+      svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+      svg.innerHTML = `<path class="dbg-depth-area" d="${d}"/><g class="dbg-ticks"></g><line class="dbg-cursor" x1="0" x2="0" y1="0" y2="${H}"/>`;
+      svg.dataset.frames = shape;
+    }
+    const breaks = callbacks.getBreakpoints?.(levelID) || [];
+    // while recording, refresh the ticks every few seconds, not per chunk
+    const key = `${breaks.join(",")}@${remote.recording ? Math.floor(Date.now() / 3000) : n}`;
+    if (remoteTicks.key !== key) {
+      remoteTicks.key = key;
+      const source = remote;
+      if (breaks.length) source.ticks(breaks).then((r) => { if (source === remote && remoteTicks.key === key) { remoteTicks.ticks = r.ticks || []; renderRemoteTimeline(svg, stepper?.index || 0); } }).catch(() => {});
+      else remoteTicks.ticks = [];
+    }
+    svg.querySelector(".dbg-ticks").innerHTML = remoteTicks.ticks.map((i) => `<rect x="${(x(i) - 1.5).toFixed(1)}" y="0" width="3" height="5"/>`).join("");
+    const cursor = svg.querySelector(".dbg-cursor");
+    cursor.setAttribute("x1", x(index).toFixed(1));
+    cursor.setAttribute("x2", x(index).toFixed(1));
+  }
+
+  // viewAt is the derived state (stack, inline values…) of a remote step.
+  function viewAt(index) {
+    if (!remote) return null;
+    if (remoteView?.index !== index) remoteView = { index, view: remote.view(index) };
+    return remoteView.view;
+  }
+
   function renderFrame(frame, index) {
     if (!elements || !response) return;
-    const total = response.frames.length;
+    const total = currentTotal();
+    if (remote && !stepper?.waiting) setStatus(remoteStatus());
+    if (history && !(frame?.variables || []).some((v) => v.name === history.name)) history = null;
+    else if (history) history.index = index;
     renderStepControls(index, total);
     const where = document.querySelector("#debugger-where-text");
     if (where) where.innerHTML = whereText(frame);
     renderTimeline(index);
     renderVariables(frame, index);
-    renderStack(frame, index, response.frames);
+    renderStack(frame, index, response.frames || []);
     renderOutput(frame);
     flashChangedVariables(frame);
     showFrameFile(frame);
     hooks.onFrame?.(frame, index, total);
-    if (index >= total - 1 && !endFired) {
+    if (index >= total - 1 && !endFired && (!remote || remote.final)) {
       endFired = true;
       hooks.onEnd?.();
     }
@@ -629,13 +833,13 @@ const InlineDebugger = (() => {
 
   function renderStepControls(index, total) {
     if (live) return renderLiveControls();
-    elements.counter.textContent = `${index + 1} / ${total}`;
+    elements.counter.textContent = `${(index + 1).toLocaleString()} / ${total.toLocaleString()}${remote?.recording ? "+" : ""}`;
     elements.slider.max = String(Math.max(0, total - 1));
     elements.slider.value = String(index);
     elements.slider.disabled = total < 2;
     for (const button of document.querySelectorAll("[data-debug-command]")) {
       const command = button.dataset.debugCommand;
-      button.disabled = command === "back" && index === 0 || ["into", "over", "out", "go"].includes(command) && index >= total - 1;
+      button.disabled = command === "back" && index === 0 || ["into", "over", "out", "go"].includes(command) && index >= total - 1 && !remote?.recording;
     }
   }
 
@@ -693,6 +897,7 @@ const InlineDebugger = (() => {
   // The closing "}" or a return frame has no locals of its own: keep showing
   // the last values this function had so the final state stays visible.
   function lastKnownVariables(frame, index) {
+    if (remote) return viewAt(index)?.lastKnown || [];
     for (let i = index - 1; i >= 0; i--) {
       const earlier = response.frames[i];
       if (frameGoroutine(earlier) === frameGoroutine(frame) && earlier.func === frame.func && earlier.variables?.length) return earlier.variables;
@@ -715,14 +920,69 @@ const InlineDebugger = (() => {
     }
     const header = `<thead><tr><th>${translate("المتغير", "Variable")}</th><th>${translate("القيمة", "Value")}</th></tr></thead>`;
     elements.variables.innerHTML = note + (variables.length
-      ? `<table>${header}<tbody>${variables.map((variable) => `<tr data-variable-name="${esc(variable.name)}"><th dir="ltr">${esc(variable.name)}</th><td dir="ltr"><span class="debug-val debug-val-${valueKind(variable.value)}">${esc(variable.value)}</span>${prior.has(variable.name) && prior.get(variable.name) !== variable.value ? `<s class="debug-was">${esc(prior.get(variable.name))}</s>` : ""}</td></tr>`).join("")}</tbody></table>`
+      ? `<table>${header}<tbody>${variables.map((variable) => `<tr data-variable-name="${esc(variable.name)}"><th dir="ltr"><button type="button" class="debug-var-name" data-history="${esc(variable.name)}" title="${esc(translate("القيم اللي أخدها في الاستدعاء ده", "Values it had in this call"))}">${esc(variable.name)}</button></th><td dir="ltr"><span class="debug-val debug-val-${valueKind(variable.value)}">${esc(variable.value)}</span>${prior.has(variable.name) && prior.get(variable.name) !== variable.value ? `<s class="debug-was">${esc(prior.get(variable.name))}</s>` : ""}</td></tr>`).join("")}</tbody></table>`
       : "") + (returns.length
       ? `<h4>${translate("قيم الرجوع", "Return values")}</h4><table>${header}<tbody>${returns.map((variable) => `<tr><th dir="ltr">${esc(variable.name)}</th><td dir="ltr">${esc(variable.value)}</td></tr>`).join("")}</tbody></table>`
-      : "");
+      : "") + historyMarkup();
+    elements.variables.querySelectorAll("[data-history]").forEach((button) => {
+      button.onclick = () => showHistory(button.dataset.history, index);
+    });
+    elements.variables.querySelectorAll("[data-history-step]").forEach((button) => {
+      button.onclick = () => { stopPlay(); stepper?.set(Number(button.dataset.historyStep)); };
+    });
+  }
+
+  // Variable history: the values one local took in the current call.
+  function historyMarkup() {
+    if (!history) return "";
+    const head = `<h4 dir="ltr">${esc(history.name)} · ${translate("قيمه في الاستدعاء ده", "its values in this call")}</h4>`;
+    if (history.loading) return head + `<p>${translate("بنجمّع القيم…", "Collecting values…")}</p>`;
+    if (!history.entries.length) return head + `<p>${translate("مفيش قيم متسجلة.", "No recorded values.")}</p>`;
+    const items = history.entries.map((entry) => `<button type="button" class="debug-history-step${entry.index === history.index ? " is-current" : ""}" data-history-step="${entry.index}"><small>${translate("خطوة", "step")} ${(entry.index + 1).toLocaleString()}</small> <span class="debug-val debug-val-${valueKind(entry.value)}">${esc(entry.value)}</span></button>`).join("");
+    const more = history.partial ? `<p>${translate("دي آخر القيم بس.", "Only the latest values are shown.")}</p>` : "";
+    return head + `<div class="debug-history" dir="ltr">${items}</div>` + more;
+  }
+
+  function showHistory(name, index) {
+    if (history?.name === name && history.index === index) { history = null; return renderFrameAgain(); }
+    if (remote) {
+      const source = remote;
+      history = { name, index, loading: true, entries: [] };
+      renderFrameAgain();
+      source.history(index, name).then((r) => {
+        if (source !== remote || history?.name !== name || history.index !== index) return;
+        history = { name, index, entries: r.entries || [], partial: !!r.partial };
+        renderFrameAgain();
+      }).catch(() => { if (history?.name === name) { history = null; renderFrameAgain(); } });
+      return;
+    }
+    history = { name, index, entries: localHistory(response.frames, index, name), partial: false };
+    renderFrameAgain();
+  }
+
+  // localHistory: oldest first, each value with the step it started.
+  function localHistory(frames, index, name) {
+    const current = frames[index];
+    const out = [];
+    for (let i = index; i >= 0; i--) {
+      const frame = frames[i];
+      if (frameGoroutine(frame) !== frameGoroutine(current) || frame.func !== current.func || Number(frame.depth || 0) !== Number(current.depth || 0) || (frame.file || "main.go") !== (current.file || "main.go")) continue;
+      const variable = (frame.variables || []).find((v) => v.name === name);
+      if (variable) {
+        if (out.length && out[out.length - 1].value === variable.value) out[out.length - 1].index = i;
+        else out.push({ index: i, value: variable.value });
+      }
+      if (frame.event === "call") break;
+    }
+    return out.reverse();
+  }
+
+  function renderFrameAgain() {
+    if (stepper?.frame) renderVariables(stepper.frame, stepper.index);
   }
 
   function renderStack(frame, index, frames) {
-    const entries = callStackAt(frames, index, frameGoroutine(frame));
+    const entries = remote ? (viewAt(index)?.stack || []) : callStackAt(frames, index, frameGoroutine(frame));
     const goroutine = frameGoroutine(frame);
     elements.stack.innerHTML = `<p class="debug-goroutine">goroutine ${esc(goroutine)}</p>` + (entries.length
       ? entries.map((entry, i) => `<button type="button" class="debug-stack-frame${i === entries.length - 1 ? " is-top" : ""}" style="--depth:${i}" data-frame-index="${entry.index}"><span>${esc(entry.func)}()</span><small dir="ltr">${esc(entry.file)}:${i === entries.length - 1 ? frame.line : entry.line}</small></button>`).reverse().join("")
@@ -748,6 +1008,11 @@ const InlineDebugger = (() => {
   function editorState(file) {
     if (!session.active || !stepper?.frame || stepper.frame.file !== file) return { active: false };
     const current = stepper.frame;
+    if (remote) {
+      const view = viewAt(stepper.index);
+      if (!view) return { active: false };
+      return { active: true, line: current.line, previousLine: view.previousLine, visited: view.visited, changed: view.changed, inlineValuesByLine: view.inlineValuesByLine };
+    }
     const map = new Map();
     let callStart = 0;
     for (let i = stepper.index; i >= 0; i--) {

@@ -207,7 +207,7 @@ func main() { println("normal source") }`,
 	if err := os.WriteFile(dir+"/0_trace.go", []byte("package main\nfunc generatedTrace() { missingTraceName() }\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	resp, err := r.buildAndRunTrace(context.Background(), dir, &levels.Level{ID: "trace-build-failure"}, "en")
+	resp, err := r.buildAndRunTrace(context.Background(), dir, &levels.Level{ID: "trace-build-failure"}, "en", func() {})
 	if err != nil || resp.Available || !strings.Contains(resp.Message, "Trace is unavailable") {
 		t.Fatalf("compile failure response = %+v, err %v", resp, err)
 	}

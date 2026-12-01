@@ -109,6 +109,9 @@ func main() {
 	}
 
 	run := &runner{goBin: goBin, colonyDir: abs}
+	if run.traces, err = newTraceStore(defaultTraceLimits()); err != nil {
+		log.Printf("debugger recordings stay inline only: %v", err)
+	}
 	if os.Getenv("ORBITAL_HOST") == "1" {
 		if run.host, err = buildHost(goBin, abs); err != nil {
 			log.Fatal(err)
@@ -141,6 +144,7 @@ func main() {
 	mux.HandleFunc("GET /api/preview", s.preview)
 	mux.HandleFunc("POST /api/run", s.runCode)
 	mux.HandleFunc("POST /api/trace", s.traceCode)
+	s.registerTraceSessions(mux)
 	mux.HandleFunc("POST /api/format", s.formatCode)
 	mux.HandleFunc("GET /api/symbols", s.symbols)
 	mux.HandleFunc("POST /api/chat", s.chat)
@@ -169,6 +173,7 @@ func main() {
 		s.colonyOps.Lock()
 		defer s.colonyOps.Unlock()
 		s.stopColonies()
+		run.traces.close()
 		if err := srv.Close(); err != nil {
 			log.Printf("server close: %v", err)
 		}
@@ -438,7 +443,7 @@ func (s *server) runCode(w http.ResponseWriter, r *http.Request) {
 	case l.Kind == "lab":
 		resp, err = s.run.RunLab(r.Context(), l, req.Files)
 	default:
-		resp, err = s.run.Run(r.Context(), l, req.Code)
+		resp, err = s.run.Run(withTraceOwner(r.Context(), requestTraceOwner(r)), l, req.Code)
 	}
 	if err != nil {
 		requestError(w, r, err.Error(), 500)
@@ -492,7 +497,7 @@ func (s *server) traceCode(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	resp, err := s.run.Trace(r.Context(), lvl, req.Code, req.Files)
+	resp, err := s.run.Trace(withTraceOwner(r.Context(), requestTraceOwner(r)), lvl, req.Code, req.Files)
 	if err != nil {
 		requestError(w, r, err.Error(), http.StatusInternalServerError)
 		return

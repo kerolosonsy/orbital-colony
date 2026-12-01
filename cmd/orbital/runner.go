@@ -64,6 +64,9 @@ type runner struct {
 	// -tags orbital_remote and run beside the simulation instead of with it
 	// inside (ORBITAL_HOST=1).
 	host string
+	// traces keeps large debugger recordings on disk; nil: limited inline
+	// debugger only.
+	traces *traceStore
 }
 
 var errLine = regexp.MustCompile(`^\.?/?([\w./-]+\.go):(\d+):(\d+): (.*)$`)
@@ -142,7 +145,15 @@ func (r *runner) Run(ctx context.Context, lvl *levels.Level, code string) (*runR
 	} else {
 		traced.cancel()
 	}
-	defer traced.cleanup()
+	// A large twin keeps recording after the answer (its folder goes when it
+	// ends), so the cleanup may be handed over to it.
+	cleanupTwin := traced.cleanup
+	defer func() {
+		if cleanupTwin != nil {
+			cleanupTwin()
+		}
+	}()
+	ctx = context.WithValue(ctx, twinCleanupKey{}, &cleanupTwin)
 	if err != nil {
 		out := stripDir(bout.String(), dir)
 		if errors.Is(bctx.Err(), context.DeadlineExceeded) {
@@ -253,7 +264,7 @@ func (r *runner) play(ctx context.Context, lvl *levels.Level, dir string, resp *
 	resp.Result.Progress = progress
 	resp.Result.Ticks = last.T
 	if instrumentedProg != "" {
-		resp.Trace = twin.trace(plainTook, data, resp.Stdout, runErr == nil, lang)
+		resp.Trace = twin.trace(ctx, plainTook, data, resp.Stdout, runErr == nil, lang)
 	}
 	runtimeTip := errorTipFor(resp.Stderr, tipRuntime, lang)
 	resp.RuntimeTip, resp.RuntimeCause, resp.RuntimeCheck = runtimeTip.Meaning, runtimeTip.Cause, runtimeTip.Check

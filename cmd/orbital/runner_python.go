@@ -110,8 +110,7 @@ func (r *runner) RunPython(ctx context.Context, lvl *levels.Level, code string) 
 		return resp, err
 	}
 	if traced && resp.Phase == "run" {
-		events, _ := os.ReadFile(filepath.Join(dir, "trace.jsonl"))
-		resp.Trace = singleRunTrace(frames, events, resp.Stdout, resp.Failure != "runtime", lang)
+		resp.Trace = singleRunTrace(frames, filepath.Join(dir, "trace.jsonl"), resp.Stdout, resp.Failure != "runtime", lang)
 	}
 	if ce, ok := pythonCompileError(resp.Stderr); ok {
 		resp.Phase, resp.Failure = "compile", "compile"

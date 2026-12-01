@@ -3,13 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -129,53 +128,41 @@ func createSingleRunTrace(dir string) (string, bool) {
 	return path, true
 }
 
-// singleRunTrace reads the recorder output of a finished single run and
-// links every frame to the number of world events emitted before it.
-func singleRunTrace(path string, events []byte, stdout string, completed bool, lang string) *traceResponse {
+// singleRunTrace streams the recorder output of a finished run (Python
+// records inside the scored run, with its own caps) and links every frame to
+// the number of world events emitted before it.
+func singleRunTrace(path, eventsPath, stdout string, completed bool, lang string) *traceResponse {
 	f, err := os.Open(path)
 	if err != nil {
 		return traceUnavailable(lang)
 	}
 	defer f.Close()
-	resp := readTraceFile(f, lang)
-	if !resp.Available {
-		return resp
+	events := newTraceEventCount(eventsPath)
+	defer events.close()
+	w := newTraceWriter(defaultTraceLimits(), nil, events)
+	if err := w.consume(f); err != nil && !errors.Is(err, errTraceStop) {
+		return traceUnavailable(lang)
 	}
-	resp.Completed = completed
-	resp.Stdout = stdout
-	resp.Synced = true
-	linkFrameEvents(resp.Frames, events)
+	resp := &traceResponse{Available: true, Frames: w.inline, Truncated: w.truncated, Completed: completed, Stdout: stdout, Synced: true}
+	if resp.Frames == nil {
+		resp.Frames = []traceFrame{}
+	}
+	if len(resp.Frames) == 0 {
+		resp.Message = tr(lang, "مفيش سطور اتنفذت نقدر نعرضها.", "No executed lines were available to show.")
+	}
 	return resp
-}
-
-// linkFrameEvents turns each frame's byte offset in the event file into a
-// count of complete event lines (the index into the run's event list).
-func linkFrameEvents(frames []traceFrame, events []byte) {
-	var ends []int64 // byte offset just past each non-empty line
-	offset := int64(0)
-	for _, line := range bytes.SplitAfter(events, []byte("\n")) {
-		offset += int64(len(line))
-		if len(bytes.TrimSpace(line)) > 0 && bytes.HasSuffix(line, []byte("\n")) {
-			ends = append(ends, offset)
-		}
-	}
-	for i := range frames {
-		// With goroutines a frame's offset can be read just before another
-		// goroutine's frame is appended, so search each one on its own.
-		sim := frames[i].Sim
-		frames[i].Events = sort.Search(len(ends), func(k int) bool { return ends[k] > sim })
-		frames[i].Sim = 0
-	}
 }
 
 // tracedTwin is the instrumented program running alongside the plain one.
 type tracedTwin struct {
-	cancel    context.CancelFunc
-	done      chan struct{}
-	stdout    *traceStdoutBuffer
-	simPath   string
-	framePath string
+	run      *traceRun
+	simPath  string
+	detached bool // recording on after the answer; it cleans up itself
 }
+
+// twinCleanupKey carries the twin build folder's cleanup, which a detached
+// twin takes over.
+type twinCleanupKey struct{}
 
 func (r *runner) startTracedTwin(ctx context.Context, progPath string, env []string) *tracedTwin {
 	t := &tracedTwin{}
@@ -183,57 +170,109 @@ func (r *runner) startTracedTwin(ctx context.Context, progPath string, env []str
 		return t
 	}
 	dir := filepath.Dir(progPath)
-	framePath, ok := createSingleRunTrace(dir)
-	if !ok {
-		return t
-	}
-	t.framePath, t.simPath = framePath, filepath.Join(dir, "twin-events.jsonl")
-	tctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	cmd := r.progCmd(tctx, progPath)
-	configureProcess(cmd)
-	cmd.Dir = dir
-	twinEnv := make([]string, 0, len(env)+2)
+	t.simPath = filepath.Join(dir, "twin-events.jsonl")
+	twinEnv := make([]string, 0, len(env)+1)
 	for _, kv := range env {
 		if !strings.HasPrefix(kv, "ORBITAL_TRACE=") && !strings.HasPrefix(kv, "ORBITAL_USER_TRACE=") {
 			twinEnv = append(twinEnv, kv)
 		}
 	}
-	cmd.Env = append(twinEnv, "ORBITAL_TRACE="+t.simPath, "ORBITAL_USER_TRACE="+framePath)
-	t.stdout = &traceStdoutBuffer{}
-	cmd.Stdout, cmd.Stderr = t.stdout, io.Discard
-	t.cancel, t.done = cancel, make(chan struct{})
-	go func() {
-		defer close(t.done)
-		_ = runCommand(cmd)
-	}()
+	run, err := r.startTraceRun(ctx, traceRunOptions{
+		dir: dir, prog: progPath, env: append(twinEnv, "ORBITAL_TRACE="+t.simPath), eventsPath: t.simPath, limited: 10 * time.Second,
+		detach: true,
+	})
+	if err == nil {
+		t.run = run
+	}
 	return t
 }
 
 func (t *tracedTwin) stop() {
-	if t.done != nil {
-		t.cancel()
-		<-t.done
+	if t.run != nil && !t.detached {
+		t.run.cancel()
+		<-t.run.done
 	}
 }
 
-// trace waits briefly for the twin (it must not make the learner wait) and
-// returns its frames only when it matched the scored run exactly. A nil
+// drop stops the twin and deletes its recording.
+func (t *tracedTwin) drop() {
+	if t.run == nil {
+		return
+	}
+	if t.run.sess != nil {
+		t.run.sess.store.remove(t.run.sess, traceCancelled)
+	}
+	t.stop()
+}
+
+// matches reports whether the finished twin produced exactly the scored
+// run's world events and output (so the map can follow its steps).
+func (t *tracedTwin) matches(events []byte, stdout string) bool {
+	sim, err := os.ReadFile(t.simPath)
+	return err == nil && bytes.Equal(sim, events) && !t.run.stdout.wasTruncated() && t.run.stdout.String() == stdout
+}
+
+func (t *tracedTwin) spilled() bool {
+	select {
+	case <-t.run.writer.spilledCh:
+		return true
+	default:
+		return false
+	}
+}
+
+// trace waits briefly for the twin (it must not make the learner wait). A
+// finished twin answers when it matched the scored run exactly. A twin still
+// recording a large trace answers with its session at once and records on;
+// whether it matched is checked when it ends (the session's "sync"). A nil
 // result means "no synced trace": the client falls back to the separate
 // debugger request.
-func (t *tracedTwin) trace(plainTook time.Duration, events []byte, stdout string, completed bool, lang string) *traceResponse {
-	if t.done == nil {
+func (t *tracedTwin) trace(ctx context.Context, plainTook time.Duration, events []byte, stdout string, completed bool, lang string) *traceResponse {
+	if t.run == nil {
 		return nil
 	}
 	grace := max(2*time.Second, 2*plainTook)
 	select {
-	case <-t.done:
+	case <-t.run.done:
 	case <-time.After(grace):
-		t.stop()
+		if t.run.sess == nil || !t.spilled() {
+			t.drop()
+			return nil
+		}
+		return t.detach(ctx, events, stdout, completed)
+	}
+	if !t.matches(events, stdout) {
+		t.drop()
 		return nil
 	}
-	sim, err := os.ReadFile(t.simPath)
-	if err != nil || !bytes.Equal(sim, events) || t.stdout.truncated || t.stdout.String() != stdout {
-		return nil
+	resp := t.run.finished(lang)
+	if resp.Session != nil {
+		t.run.sess.setSync("ok")
+		resp.Session.Sync = "ok"
 	}
-	return singleRunTrace(t.framePath, events, stdout, completed, lang)
+	resp.Completed, resp.Stdout, resp.Synced = completed, stdout, true
+	return resp
+}
+
+func (t *tracedTwin) detach(ctx context.Context, events []byte, stdout string, completed bool) *traceResponse {
+	t.detached = true
+	cleanup := func() {}
+	if p, ok := ctx.Value(twinCleanupKey{}).(*func()); ok && *p != nil {
+		cleanup, *p = *p, nil
+	}
+	sess := t.run.sess
+	sess.setSync("pending")
+	events = append([]byte(nil), events...)
+	go func() {
+		<-t.run.done
+		if t.matches(events, stdout) {
+			sess.setSync("ok")
+		} else {
+			sess.setSync("failed")
+		}
+		cleanup()
+	}()
+	resp := t.run.sessionResponse()
+	resp.Completed, resp.Stdout, resp.Synced = completed, stdout, true
+	return resp
 }
