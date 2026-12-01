@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -53,7 +52,7 @@ func main(){colony.Shutdown();colony.Report("ready");for{colony.Wait()}}`, false
 			defer reader.Close()
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, prog)
+			cmd := hostCmd(ctx, testHostPath(t), prog)
 			cmd.Env = append(os.Environ(), "ORBITAL_LEVEL=colony", "ORBITAL_COLONY="+save, "ORBITAL_EVENTS_FD=3", "ORBITAL_COLONY_UNIT=2ms")
 			cmd.ExtraFiles = []*os.File{writer}
 			if err := cmd.Start(); err != nil {
@@ -140,7 +139,7 @@ func TestProcessColonyServerSignalsCleanStopAndDiscardsExitCargo(t *testing.T) {
 				t.Fatal(err)
 			}
 			c.state.Fleet[0].Cargo["moss"] = 3
-			if err := c.start(filepath.Dir(prog), "en", &colonyRunDetails{lang: "en"}); err != nil {
+			if err := c.start(filepath.Dir(prog), "en", &colonyRunDetails{host: testHostPath(t), lang: "en"}); err != nil {
 				t.Fatal(err)
 			}
 			defer c.stop()

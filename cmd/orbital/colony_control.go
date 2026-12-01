@@ -152,7 +152,7 @@ func (c *colonyGame) restartControlProcess(previous *colonyRun, dir string, read
 	if err := os.WriteFile(filepath.Join(dir, "colony.json"), body, 0o600); err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(context.Background(), previous.cmd.Path)
+	cmd := exec.CommandContext(context.Background(), previous.cmd.Path, previous.cmd.Args[1:]...)
 	configureProcess(cmd)
 	cmd.Dir, cmd.Env = dir, previous.cmd.Env
 	pipes := make([]*os.File, 0, 6)

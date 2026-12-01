@@ -82,11 +82,16 @@ const rec = (id) => (S.progress[id] ||= { stars: 0, best: 0, code: null });
 // ---------- text helpers ----------
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+const PY_KW = new Set("and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield".split(" "));
+const PY_TYPES = new Set("True False None int float str bool list dict tuple set len range print enumerate".split(" "));
 const KW = new Set("break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var".split(" "));
 const TYPES = new Set("int int8 int16 int32 int64 uint uint8 uint16 uint32 uint64 float32 float64 string bool byte rune error any nil true false iota".split(" "));
 
-function highlight(code) {
-  const re = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\\n])*"|`[^`]*`|'(?:\\.|[^'\\\n])*')|\b(\d+(?:\.\d+)?)\b|\b([A-Za-z_]\w*)\b(\s*\()?/g;
+function highlight(code, python = false) {
+  const re = python
+    ? /(#[^\n]*)|("""[\s\S]*?"""|'\'\'[\s\S]*?'\'\'|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|\b(\d+(?:\.\d+)?)\b|\b([A-Za-z_]\w*)\b(\s*\()?/g
+    : /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\\n])*"|`[^`]*`|'(?:\\.|[^'\\\n])*')|\b(\d+(?:\.\d+)?)\b|\b([A-Za-z_]\w*)\b(\s*\()?/g;
+  const kw = python ? PY_KW : KW, types = python ? PY_TYPES : TYPES;
   let out = "", last = 0, m;
   while ((m = re.exec(code))) {
     out += esc(code.slice(last, m.index));
@@ -99,8 +104,8 @@ function highlight(code) {
       const prev = code[m.index - 1];
       const next = code[m.index + w.length];
       let cls = "";
-      if (KW.has(w)) cls = "tk-kw";
-      else if (TYPES.has(w)) cls = "tk-type";
+      if (kw.has(w)) cls = "tk-kw";
+      else if (types.has(w)) cls = "tk-type";
       else if (paren) cls = "tk-fn";
       else if (next === "." && prev !== ".") cls = "tk-pkg";
       out += cls ? `<span class="${cls}">${w}</span>${esc(paren)}` : w + esc(paren);
@@ -123,10 +128,11 @@ function md(src) {
   for (let i = 0; i < lines.length; ) {
     const l = lines[i];
     if (l.startsWith("~~~")) {
+      const python = l.slice(3).trim() === "python"; // ~~~python fences; others are Go
       const buf = [];
       for (i++; i < lines.length && !lines[i].startsWith("~~~"); i++) buf.push(lines[i]);
       i++;
-      out.push(`<pre><code>${highlight(buf.join("\n"))}</code></pre>`);
+      out.push(`<pre><code>${highlight(buf.join("\n"), python)}</code></pre>`);
     } else if (l.startsWith("## ")) { out.push(`<h3>${inline(l.slice(3))}</h3>`); i++; }
     else if (l.startsWith("# ")) { out.push(`<h2>${inline(l.slice(2))}</h2>`); i++; }
     else if (/^\s*- /.test(l)) {
@@ -158,6 +164,7 @@ function md(src) {
 // ---------- files ----------
 // Missions have one file (main.go); lab levels and colony have several tabs.
 function levelFiles(l) {
+  if (l.language === "python") return [{ name: "main.py", starter: l.starter, readOnly: false }];
   if (l.kind === "colony") {
     const r = rec(l.id);
     const extras = Object.keys(r.files || {}).filter((name) => name !== "main.go");
@@ -468,7 +475,8 @@ let errLines = new Map();
 
 function renderEditor() {
   const debugState = InlineDebugger.editorState(S.file);
-  hl.innerHTML = InlineDebugger.editorMarkup(ed.value, debugState, highlight);
+  const python = !!S.file?.endsWith(".py");
+  hl.innerHTML = InlineDebugger.editorMarkup(ed.value, debugState, (code) => highlight(code, python));
   const n = ed.value.split("\n").length;
   gutter.innerHTML = InlineDebugger.gutterMarkup(n, errLines, InlineDebugger.breakpointLines(S.cur?.id, S.file), debugState.active ? debugState.line : 0, debugState.visited || new Set());
   syncScroll();
@@ -563,6 +571,7 @@ gutter.addEventListener("click", (event) => {
 });
 InlineDebugger.bind({
   requestTrace: (payload, signal) => api("/api/trace", payload, null, signal),
+  headers: () => HEADERS,
   getFile: () => S.file,
   showFile,
   renderEditor,
@@ -645,6 +654,7 @@ function closeCompletion() {
 // where to complete: after "colony." (package names) or after a value that
 // came from colony, like d := colony.Spawn() then "d." (its methods)
 function completionAt(symbols) {
+  if (S.file?.endsWith(".py")) return null; // the symbols are the Go API
   const caret = ed.selectionStart;
   const pkg = Complete.context(ed.value, caret);
   if (pkg) return { ...pkg, items: () => Complete.rank(symbols, pkg.prefix) };
@@ -1638,7 +1648,7 @@ async function loadLevel(id, review = null) {
   S.cur = l; S.hintsShown = 0;
   clearTraceRun();
   LearningMetrics.openLevel(store, id);
-  store.pref("current", id);
+  store.pref(currentKey(), id);
   // the tab shows the mission, and the URL hash links straight to it
   document.title = `${sheetCode(l)} · ${l.title} — Orbital Colony`;
   if (!review && location.hash !== "#" + id) history.replaceState(null, "", "#" + id);
@@ -1685,6 +1695,45 @@ async function loadLevel(id, review = null) {
   if (S.cur === l && version === previewVersion) maybeTour();
   chatPanel.refresh();
 }
+
+// ---------- language tracks ----------
+// Each language has its own track: chapters, order and missions. The Go track
+// is the default; a player's progress in each is kept by mission id.
+const TRACKS = ["go", "python"];
+const savedTrack = () => (TRACKS.includes(store.pref("track")) ? store.pref("track") : "go");
+const levelsURL = (track) => (track === "go" ? "/api/levels" : `/api/levels?track=${encodeURIComponent(track)}`);
+const currentKey = () => (S.track === "go" ? "current" : `current:${S.track}`);
+
+async function useTrack(track) {
+  const data = await api(levelsURL(track));
+  S.track = track;
+  S.chapters = data.chapters.map(localizeChapter); S.levels = data.levels.map(localizeLevel);
+  $("#track").value = track;
+}
+// the mission to open: the linked one if open, else the last one, else the first unfinished
+function startLevelID(linkedID) {
+  let id = idx(linkedID) >= 0 && unlocked(idx(linkedID)) ? linkedID : store.pref(currentKey());
+  if (idx(id) < 0 || !unlocked(idx(id))) {
+    const firstOpen = S.levels.findIndex((l, i) => unlocked(i) && rec(l.id).stars === 0);
+    id = S.levels[firstOpen >= 0 ? firstOpen : 0].id;
+  }
+  return id;
+}
+$("#track").onchange = async (e) => {
+  const track = e.target.value;
+  if (S.running) stopRun(true);
+  flushSave();
+  try {
+    await useTrack(track);
+  } catch (err) {
+    e.target.value = S.track;
+    log(String(err.message || err), "c-err");
+    return;
+  }
+  store.pref("track", track);
+  updateOverall();
+  await loadLevel(startLevelID(""));
+};
 
 $("#btn-hint").onclick = () => revealHint();
 // revealHint shows the next hint. Replays (silent) restore hints the player
@@ -1783,14 +1832,19 @@ function answerQuiz(field, question, index, choice) {
 }
 function finishQuiz() {
   const score = [...quizAttempt.answers.values()].filter(Boolean).length;
-  const chapter = quizAttempt.chapter.n;
-  store.blob.quizScores[chapter] = Math.max(store.blob.quizScores[chapter] ?? 0, score);
+  const chapter = quizAttempt.chapter.n, key = quizKey(chapter);
+  store.blob.quizScores[key] = Math.max(store.blob.quizScores[key] ?? 0, score);
   store.save();
-  $("#quiz-score").textContent = `${T("نتيجتك", "Your score")}: ${score}/5 · ${T("أفضل نتيجة", "Best score")}: ${store.blob.quizScores[chapter]}/5`;
+  $("#quiz-score").textContent = `${T("نتيجتك", "Your score")}: ${score}/5 · ${T("أفضل نتيجة", "Best score")}: ${store.blob.quizScores[key]}/5`;
   $(`[data-quiz-chapter="${chapter}"]`).innerHTML = quizEntryText(chapter);
 }
+// quiz scores are by chapter number, which every track starts again at 1
+function quizKey(n) {
+  const track = typeof S === "undefined" ? "go" : S.track || "go";
+  return track === "go" ? n : `${track}:${n}`;
+}
 function quizEntryText(chapter) {
-  const best = store.blob.quizScores[chapter];
+  const best = store.blob.quizScores[quizKey(chapter)];
   return `<span class="cell-title">${T("اختبر نفسك", "Check yourself")}</span>${best === undefined ? "" : `<span class="quiz-badge">${T("أفضل نتيجة", "Best score")} <bdi>${esc(String(best))}/5</bdi></span>`}`;
 }
 
@@ -1798,10 +1852,12 @@ const CHAPTER_UNITS = ["#d39b55", "#9fd2cb", "#93c45c", "#d75c9f", "#a45f3e", "#
 function renderMissions() {
   const list = $("#chapter-list");
   list.innerHTML = "";
-  if (store.blob.review?.due) {
+  // reviews are of Go missions: the card shows in the track its mission is in
+  const reviewMission = store.blob.review?.due && S.levels.find((l) => l.id === store.blob.review.level);
+  if (reviewMission) {
     const card = document.createElement("section");
     card.className = "review-card";
-    const mission = S.levels.find((l) => l.id === store.blob.review.level);
+    const mission = reviewMission;
     card.innerHTML = `<h3>${T("مراجعة", "Review")}</h3><p>${esc(mission?.title || "")} · ${T("جرّب من ذاكرتك ببيانات جديدة. كود البداية فاضي إلا في المختبرات. النجوم والتقدّم زي ما هم.", "Try from memory with a fresh seed. Starters are empty except in labs. Stars and progress stay the same.")}</p>`;
     for (const [action, label] of [["start", T("ابدأ", "Start")], ["skip", T("تخطّي", "Skip")]]) {
       const button = document.createElement("button");
@@ -2026,6 +2082,13 @@ function startDebugRun(level, r, paused) {
     onEnd: () => revealDebugRun(false),
     onExit: () => revealDebugRun(false),
     onClear: dropDebugRun,
+    // a large recording is checked against the scored run when it ends
+    onUnsynced: () => {
+      const run = dbgRun;
+      if (!run) return;
+      revealDebugRun(false); // the map shows the run's real end, then judges
+      run.unsynced = true;
+    },
   });
 }
 function quietly(fn) {
@@ -2035,7 +2098,7 @@ function quietly(fn) {
 }
 function seekMap(target) {
   const run = dbgRun;
-  if (!run || !W) return;
+  if (!run || !W || run.unsynced) return;
   const n = Math.max(run.base, Math.min(Number(target) || 0, run.list.length));
   if (n < run.applied) {
     // going back: rebuild the world up to the step without sound or logs
@@ -2132,6 +2195,10 @@ document.addEventListener("keydown", (e) => {
 
 async function run(opts = {}) {
   if (S.mode === "colony") { clearTraceRun(); return Colony.toggleRun(); }
+  if (opts.paused && S.cur.language) {
+    log(T("التتبّع خطوة بخطوة لسه لـ Go بس. هشغّل الكود عادي.", "Step tracing is Go-only for now. Running normally."), "c-info");
+    opts = {};
+  }
   if (S.running) return stopRun();
   clearTraceRun();
   previewVersion++;
@@ -2165,7 +2232,7 @@ async function run(opts = {}) {
       for (const f of levelFiles(level)) if (!f.readOnly) payload.files[f.name] = fileCode(level, f);
     } else payload.code = fileCode(level, levelFiles(level)[0]);
     const traceSources = Object.fromEntries(
-      levelFiles(level).filter((f) => f.name.endsWith(".go")).map((f) => [f.name, fileCode(level, f)]),
+      levelFiles(level).filter((f) => /\.(go|py)$/.test(f.name)).map((f) => [f.name, fileCode(level, f)]),
     );
     const r = await api("/api/run", payload, null, ctl.signal);
     if (me !== runId || S.cur !== level) return;
@@ -2212,10 +2279,16 @@ async function run(opts = {}) {
     if (r.runtimeTip) logErrorHelp(r.runtimeTip, r.runtimeTipCause, r.runtimeTipCheck);
     markPanicLine(level, r);
     log(T("الدرون شغال…", "Drone running…"), "c-info");
-    if (r.trace?.available && r.trace.synced && r.trace.frames?.length) {
+    // A large recording (session) is debugged only when asked: Step, or a
+    // breakpoint to stop at. A plain Run just plays the map, so it never
+    // walks hundreds of thousands of steps first.
+    const largeRun = !!r.trace?.session;
+    const debugging = !!opts.paused || (store.pref("debugBreakpoints")?.[level.id] || []).length > 0;
+    if (r.trace?.available && r.trace.synced && (r.trace.frames?.length || r.trace.session) && (!largeRun || debugging)) {
       startDebugRun(level, r, !!opts.paused);
       return;
     }
+    if (largeRun) fetch(`/api/trace/s/${encodeURIComponent(r.trace.session.id)}`, { method: "DELETE", headers: HEADERS }).catch(() => {});
     await new Promise((res) => startPlayback(r.events, res));
     if (me !== runId) return;
     await new Promise((res) => setTimeout(res, SETTLE_MS));
@@ -2329,8 +2402,8 @@ function finish(level, res, missing = [], silent = false) {
 // ---------- boot ----------
 (async function boot() {
   try {
-    const [data] = await Promise.all([api("/api/levels"), store.load().then((p) => { S.progress = p; })]);
-    S.chapters = data.chapters.map(localizeChapter); S.levels = data.levels.map(localizeLevel);
+    S.progress = await store.load();
+    await useTrack(savedTrack());
     for (const id of store.pref("linked") || []) linked.add(id);
     Profiles.init();
   } catch (e) {
@@ -2338,12 +2411,7 @@ function finish(level, res, missing = [], silent = false) {
     logServerHint(e);
     return;
   }
-  const linkedID = hashLevelID();
-  let id = idx(linkedID) >= 0 && unlocked(idx(linkedID)) ? linkedID : store.pref("current");
-  if (idx(id) < 0 || !unlocked(idx(id))) {
-    const firstOpen = S.levels.findIndex((l, i) => unlocked(i) && rec(l.id).stars === 0);
-    id = S.levels[firstOpen >= 0 ? firstOpen : 0].id;
-  }
+  const id = startLevelID(hashLevelID());
   restoreSpeeds();
   updateOverall();
   await loadLevel(id);

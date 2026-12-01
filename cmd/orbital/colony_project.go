@@ -208,7 +208,7 @@ func (s *server) runColonyProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.stopColonies()
-	details := &colonyRunDetails{lang: lang, record: colonyRunRecord{CodeHash: colonyCodeHash(project.Files)}}
+	details := &colonyRunDetails{host: s.run.host, lang: lang, record: colonyRunRecord{CodeHash: colonyCodeHash(project.Files)}}
 	if err := c.start(dir, lang, details); err != nil {
 		requestError(w, r, err.Error(), 500)
 		return
@@ -255,6 +255,7 @@ func (r *runner) buildColonyProject(ctx context.Context, dir string, project *co
 	if project.Race {
 		args = append(args, "-race")
 	}
+	args = append(args, r.buildTags()...)
 	debugCtx, cancelDebug := context.WithCancel(ctx)
 	defer cancelDebug()
 	debugBuilt := r.buildColonyDebug(debugCtx, dir, project)

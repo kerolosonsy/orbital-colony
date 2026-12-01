@@ -23,3 +23,13 @@ func killProcessTree(cmd *exec.Cmd) error {
 	}
 	return err
 }
+
+// processAlive reports whether pid is a running process (EPERM: it is, but
+// owned by someone else).
+func processAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}

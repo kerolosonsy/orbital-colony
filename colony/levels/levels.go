@@ -5,8 +5,11 @@
 package levels
 
 import (
+	"encoding/json"
 	"io"
+	"os"
 
+	"orbital/colony/econ"
 	"orbital/colony/i18n"
 	"orbital/colony/internal/sim"
 )
@@ -49,12 +52,15 @@ type Level struct {
 	Goal           string       `json:"goal"`
 	Lesson         string       `json:"lesson"`
 	Starter        string       `json:"starter"`
-	Hints          []string     `json:"hints"`
-	Par            int          `json:"par"`  // ticks for 2 stars
-	Gold           int          `json:"gold"` // ticks for 3 stars
-	MaxTicks       int          `json:"maxTicks"`
-	Requires       []string     `json:"requires"` // source features, checked by the server
-	Race           bool         `json:"race"`     // build with -race; a detected race fails the mission
+	// Language is the track the mission belongs to: "" for Go, else the
+	// language of a track in Tracks ("python").
+	Language string   `json:"language,omitempty"`
+	Hints    []string `json:"hints"`
+	Par      int      `json:"par"`  // ticks for 2 stars
+	Gold     int      `json:"gold"` // ticks for 3 stars
+	MaxTicks int      `json:"maxTicks"`
+	Requires []string `json:"requires"` // source features, checked by the server
+	Race     bool     `json:"race"`     // build with -race; a detected race fails the mission
 
 	Setup func(w *sim.World) `json:"-"`
 
@@ -150,7 +156,7 @@ func Get(id string) *Level {
 			return l
 		}
 	}
-	return nil
+	return trackLevel(id)
 }
 
 var sandbox = &Level{
@@ -159,6 +165,21 @@ var sandbox = &Level{
 		w.Init(8, 8, sim.Regolith)
 		w.Check = func(*sim.World) (bool, string) { return false, i18n.T("وضع حر", "Free play") }
 	},
+}
+
+// NewColony builds the open colony from the save at savePath, or a fresh one
+// when there is none. The caller starts it.
+func NewColony(out io.Writer, savePath string, seed int64) *sim.World {
+	st := econ.New(seed)
+	if savePath != "" {
+		if b, err := os.ReadFile(savePath); err == nil {
+			loaded := &econ.State{}
+			if json.Unmarshal(b, loaded) == nil && loaded.Size > 0 {
+				st = loaded
+			}
+		}
+	}
+	return sim.NewColony(out, st, seed)
 }
 
 // Start builds the world for level id (or a free sandbox) and emits its

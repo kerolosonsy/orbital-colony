@@ -80,7 +80,7 @@ func validLabName(name string) bool {
 		}
 	}
 	switch filepath.Ext(name) {
-	case ".go", ".sql", ".proto", ".json", ".yaml", ".txt", ".md", ".html":
+	case ".go", ".py", ".sql", ".proto", ".json", ".yaml", ".txt", ".md", ".html":
 		return true
 	}
 	return false

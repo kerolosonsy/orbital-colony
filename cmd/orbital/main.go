@@ -124,9 +124,19 @@ func main() {
 		}
 	}
 
+	run := &runner{goBin: goBin, colonyDir: abs}
+	if run.traces, err = newTraceStore(defaultTraceLimits()); err != nil {
+		log.Printf("debugger recordings stay inline only: %v", err)
+	}
+	if os.Getenv("ORBITAL_HOST") == "1" {
+		if run.host, err = buildHost(goBin, abs); err != nil {
+			log.Fatal(err)
+		}
+	}
+
 	web, _ := fs.Sub(orbital.Web, "web")
 	s := &server{
-		run:      &runner{goBin: goBin, colonyDir: abs},
+		run:      run,
 		token:    randomHex(16),
 		profiles: profiles,
 		web:      web,
@@ -148,6 +158,7 @@ func main() {
 		s.colonyOps.Lock()
 		defer s.colonyOps.Unlock()
 		s.stopColonies()
+		run.traces.close()
 		if err := srv.Close(); err != nil {
 			log.Printf("server close: %v", err)
 		}
@@ -171,6 +182,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/preview", s.preview)
 	mux.HandleFunc("POST /api/run", s.runCode)
 	mux.HandleFunc("POST /api/trace", s.traceCode)
+	s.registerTraceSessions(mux)
 	mux.HandleFunc("POST /api/format", s.formatCode)
 	mux.HandleFunc("GET /api/symbols", s.symbols)
 	mux.HandleFunc("POST /api/chat", s.chat)
@@ -310,14 +322,12 @@ type cachedJSON struct {
 	etag     string
 }
 
-// Encode and compress each language once, including during concurrent startup.
-var cachedLevels = map[string]func() (cachedJSON, error){
-	"ar": sync.OnceValues(func() (cachedJSON, error) { return encodeLevels("ar") }),
-	"en": sync.OnceValues(func() (cachedJSON, error) { return encodeLevels("en") }),
-}
+// Encode and compress each language and track once, including during
+// concurrent startup; the level data never changes while the server runs.
+var cachedLevels sync.Map // lang|track -> func() (cachedJSON, error)
 
-func encodeLevels(lang string) (cachedJSON, error) {
-	body, err := json.Marshal(levelsPayload(lang))
+func encodeLevels(lang, track string) (cachedJSON, error) {
+	body, err := json.Marshal(levelsPayload(lang, track))
 	if err != nil {
 		return cachedJSON{}, err
 	}
@@ -329,7 +339,6 @@ func encodeLevels(lang string) (cachedJSON, error) {
 	zw.Close()
 	return cachedJSON{body: body, gz: gz.Bytes(), etag: `W/"` + hex.EncodeToString(sum[:8]) + `"`}, nil
 }
-
 func acceptsGzip(header string) bool {
 	wildcard := false
 	for entry := range strings.SplitSeq(header, ",") {
@@ -355,7 +364,14 @@ func acceptsGzip(header string) bool {
 }
 
 func (s *server) levels(w http.ResponseWriter, r *http.Request) {
-	cached, err := cachedLevels[requestLang(r)]()
+	lang := requestLang(r)
+	track := r.URL.Query().Get("track")
+	if _, _, ok := levels.TrackFor(track); !ok {
+		requestError(w, r, "unknown track", http.StatusNotFound)
+		return
+	}
+	encode, _ := cachedLevels.LoadOrStore(lang+"|"+track, sync.OnceValues(func() (cachedJSON, error) { return encodeLevels(lang, track) }))
+	cached, err := encode.(func() (cachedJSON, error))()
 	if err != nil {
 		requestError(w, r, err.Error(), http.StatusInternalServerError)
 		return
@@ -376,8 +392,11 @@ func (s *server) levels(w http.ResponseWriter, r *http.Request) {
 	w.Write(cached.body)
 }
 
-func levelsPayload(lang string) map[string]any {
-	chapters := append([]levels.Chapter(nil), levels.Chapters...)
+// levelsPayload is the chapters and missions of track (python; Go when
+// empty), in lang.
+func levelsPayload(lang, track string) map[string]any {
+	trackChapters, trackLevels, _ := levels.TrackFor(track)
+	chapters := append([]levels.Chapter(nil), trackChapters...)
 	for i := range chapters {
 		chapters[i].Quiz = append([]levels.QuizQuestion(nil), chapters[i].Quiz...)
 		if lang == "en" {
@@ -386,8 +405,8 @@ func levelsPayload(lang string) map[string]any {
 			}
 		}
 	}
-	missions := make([]*levels.Level, len(levels.All))
-	for i, l := range levels.All {
+	missions := make([]*levels.Level, len(trackLevels))
+	for i, l := range trackLevels {
 		m := *levelForLang(l, lang)
 		m.En = nil // already localized above; the client needs only one language
 		if len(m.Steps) > 0 {
@@ -467,16 +486,21 @@ func (s *server) runCode(w http.ResponseWriter, r *http.Request) {
 	}
 	var resp *runResponse
 	var err error
-	if l.Kind == "lab" {
+	switch {
+	case l.Language == "python":
+		resp, err = s.run.RunPython(r.Context(), l, req.Code)
+	case l.Kind == "lab":
 		resp, err = s.run.RunLab(r.Context(), l, req.Files)
-	} else {
-		resp, err = s.run.Run(r.Context(), l, req.Code)
+	default:
+		resp, err = s.run.Run(withTraceOwner(r.Context(), requestTraceOwner(r)), l, req.Code)
 	}
 	if err != nil {
 		requestError(w, r, err.Error(), 500)
 		return
 	}
-	if l.Kind == "lab" {
+	if l.Language != "" {
+		resp.Traceable = false // the step debugger instruments Go source
+	} else if l.Kind == "lab" {
 		resp.Traceable = traceMainPresent(traceProjectFiles(l, req.Code, req.Files))
 	} else if traceLevelSupported(l) {
 		resp.Traceable = resp.Phase == "run" && resp.Trace == nil
@@ -522,7 +546,7 @@ func (s *server) traceCode(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	resp, err := s.run.Trace(r.Context(), lvl, req.Code, req.Files)
+	resp, err := s.run.Trace(withTraceOwner(r.Context(), requestTraceOwner(r)), lvl, req.Code, req.Files)
 	if err != nil {
 		requestError(w, r, err.Error(), http.StatusInternalServerError)
 		return

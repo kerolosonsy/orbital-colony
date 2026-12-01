@@ -9,13 +9,12 @@ import (
 	"go/format"
 	"go/parser"
 	"go/token"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"orbital/colony/levels"
@@ -61,6 +60,9 @@ type traceResponse struct {
 	// Synced is true when every frame's Events count refers to the event
 	// stream of the same run the client replays on the map.
 	Synced bool `json:"synced,omitempty"`
+	// Session is set when the trace did not fit inline: the steps are on
+	// the server in chunks (see docs/DEBUGGER_TRACE.md).
+	Session *traceSessionView `json:"session,omitempty"`
 }
 
 type traceRequest struct {
@@ -70,11 +72,14 @@ type traceRequest struct {
 }
 
 type traceStdoutBuffer struct {
+	mu        sync.Mutex // written by the program's copier, read while it runs
 	prefix    bytes.Buffer
 	truncated bool
 }
 
 func (b *traceStdoutBuffer) Write(part []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	n := len(part)
 	remaining := traceStdoutLimit - b.prefix.Len()
 	if remaining > 0 {
@@ -86,7 +91,24 @@ func (b *traceStdoutBuffer) Write(part []byte) (int, error) {
 	return n, nil
 }
 
-func (b *traceStdoutBuffer) String() string { return b.prefix.String() }
+func (b *traceStdoutBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.prefix.String()
+}
+
+// snapshot is the output so far and whether it was cut.
+func (b *traceStdoutBuffer) snapshot() (string, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.prefix.String(), b.truncated
+}
+
+func (b *traceStdoutBuffer) wasTruncated() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.truncated
+}
 
 type traceRecorderSource struct {
 	name string
@@ -163,11 +185,14 @@ func (r *runner) runTraceWorkspace(ctx context.Context, lvl *levels.Level, files
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(dir)
+	// The folder lives as long as the recording, which may outlast this
+	// request; executeTrace hands its removal to the run.
+	cleanup := func() { os.RemoveAll(dir) }
 	if err := r.writeTraceProject(dir, lvl, rewritten, recorder); err != nil {
+		cleanup()
 		return nil, err
 	}
-	return r.buildAndRunTrace(ctx, dir, lvl, lang)
+	return r.buildAndRunTrace(ctx, dir, lvl, lang, cleanup)
 }
 
 func (r *runner) writeTraceProject(dir string, lvl *levels.Level, rewritten map[string]string, recorder traceRecorderSource) error {
@@ -184,7 +209,7 @@ func traceUnavailable(lang string) *traceResponse {
 	return &traceResponse{Available: false, Frames: []traceFrame{}, Message: tr(lang, "التتبّع مش متاح للكود ده.", "Trace is unavailable for this code.")}
 }
 
-func (r *runner) buildAndRunTrace(ctx context.Context, dir string, lvl *levels.Level, lang string) (*traceResponse, error) {
+func (r *runner) buildAndRunTrace(ctx context.Context, dir string, lvl *levels.Level, lang string, cleanup func()) (*traceResponse, error) {
 	buildTimeout := 90 * time.Second
 	if len(lvl.Deps) > 0 {
 		buildTimeout = 240 * time.Second
@@ -195,78 +220,34 @@ func (r *runner) buildAndRunTrace(ctx context.Context, dir string, lvl *levels.L
 	if lvl.Race {
 		args = append(args, "-race")
 	}
+	args = append(args, r.buildTags()...)
 	args = append(args, "-o", "trace-program", ".")
 	build := r.goCmd(bctx, dir, args...)
 	build.Stdout, build.Stderr = &limitedBuffer{max: 64 << 10, lang: lang}, &limitedBuffer{max: 64 << 10, lang: lang}
 	if err := runCommand(build); err != nil {
+		cleanup()
 		return traceUnavailable(lang), nil
 	}
-	return r.executeTrace(ctx, dir, lvl, lang)
+	return r.executeTrace(ctx, dir, lvl, lang, cleanup)
 }
 
-func (r *runner) executeTrace(ctx context.Context, dir string, lvl *levels.Level, lang string) (*traceResponse, error) {
-	rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	tracePath := filepath.Join(dir, "learner-trace.jsonl")
-	simPath := filepath.Join(dir, "colony-events.jsonl")
-	traceFile, err := os.OpenFile(tracePath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
-	if err != nil {
-		return traceUnavailable(lang), nil
-	}
-	defer traceFile.Close()
-	stdout := &traceStdoutBuffer{}
-	cmd := exec.CommandContext(rctx, filepath.Join(dir, "trace-program"))
-	configureProcess(cmd)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "ORBITAL_LANG="+lang, "ORBITAL_LEVEL="+lvl.ID, "ORBITAL_TRACE="+simPath, "ORBITAL_USER_TRACE="+tracePath)
+// executeTrace runs the instrumented program. Small traces come back inline
+// as before; a larger one answers with its session while recording goes on
+// in the background (bounded by the trace limits).
+func (r *runner) executeTrace(ctx context.Context, dir string, lvl *levels.Level, lang string, cleanup func()) (*traceResponse, error) {
+	env := append(os.Environ(), "ORBITAL_LANG="+lang, "ORBITAL_LEVEL="+lvl.ID, "ORBITAL_TRACE="+filepath.Join(dir, "colony-events.jsonl"))
 	if seed, ok := ctx.Value(reviewSeedKey{}).(int64); ok {
-		cmd.Env = append(cmd.Env, "ORBITAL_SEED="+strconv.FormatInt(seed, 10))
+		env = append(env, "ORBITAL_SEED="+strconv.FormatInt(seed, 10))
 	}
-	cmd.Stdout = stdout
-	cmd.Stderr = &limitedBuffer{max: 64 << 10, lang: lang}
-	runErr := runCommand(cmd)
-	resp := readTraceFile(traceFile, lang)
-	resp.Completed = runErr == nil
-	resp.Stdout = stdout.String()
-	resp.StdoutTruncated = stdout.truncated
-	return resp, nil
-}
-
-func readTraceFile(traceFile *os.File, lang string) *traceResponse {
-	if _, err := traceFile.Seek(0, io.SeekStart); err != nil {
-		return traceUnavailable(lang)
+	run, err := r.startTraceRun(ctx, traceRunOptions{
+		dir: dir, prog: filepath.Join(dir, "trace-program"), env: env, limited: 10 * time.Second,
+		background: true, stderr: &limitedBuffer{max: 64 << 10, lang: lang}, after: cleanup,
+	})
+	if err != nil {
+		cleanup()
+		return traceUnavailable(lang), nil
 	}
-	traceData, err := io.ReadAll(io.LimitReader(traceFile, traceByteLimit+1))
-	if err != nil || len(traceData) > traceByteLimit {
-		return traceUnavailable(lang)
-	}
-	return parseTraceFrames(traceData, lang)
-}
-
-func parseTraceFrames(traceData []byte, lang string) *traceResponse {
-	resp := &traceResponse{Available: true, Frames: []traceFrame{}}
-	for _, line := range bytes.Split(traceData, []byte("\n")) {
-		addTraceLine(resp, line)
-	}
-	if len(resp.Frames) == 0 {
-		resp.Message = tr(lang, "مفيش سطور اتنفذت نقدر نعرضها.", "No executed lines were available to show.")
-	}
-	return resp
-}
-
-func addTraceLine(resp *traceResponse, line []byte) {
-	if len(bytes.TrimSpace(line)) == 0 {
-		return
-	}
-	if isTraceTruncation(line) {
-		resp.Truncated = true
-		return
-	}
-	frame, ok := decodeTraceFrame(line)
-	if ok {
-		resp.Frames = append(resp.Frames, frame)
-		resp.Truncated = resp.Truncated || frame.Truncated
-	}
+	return run.result(ctx, lang)
 }
 
 func isTraceTruncation(line []byte) bool {
@@ -1031,6 +1012,7 @@ type __trace__Thread struct {
 var __trace__Stopped atomic.Bool
 var __trace__Mu sync.Mutex
 var __trace__Live bool
+var __trace__Stream bool
 var __trace__File = __trace__Open()
 var __trace__Frames int
 var __trace__Bytes int
@@ -1187,7 +1169,7 @@ func __trace__Append(encoded []byte) {
 		__trace__Stopped.Store(true)
 		return
 	}
-	if __trace__Frames >= __TRACE_FRAME_LIMIT__ || __trace__Bytes+len(encoded)+1 > __TRACE_BYTE_LIMIT__-32 {
+	if !__trace__Stream && (__trace__Frames >= __TRACE_FRAME_LIMIT__ || __trace__Bytes+len(encoded)+1 > __TRACE_BYTE_LIMIT__-32) {
 		__trace__Stop()
 		return
 	}
@@ -1208,6 +1190,13 @@ func __trace__Open() *os.File {
 					go __trace__Control(control)
 				}
 			}
+			return file
+		}
+	}
+	if fd, err := strconv.Atoi(os.Getenv("ORBITAL_USER_TRACE_FD")); err == nil && fd > 2 {
+		// streamed to the server, which chunks the trace and applies the limits
+		if file := os.NewFile(uintptr(fd), "trace"); file != nil {
+			__trace__Stream = true
 			return file
 		}
 	}

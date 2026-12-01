@@ -1,0 +1,795 @@
+[
+  {
+    "name": "Answer",
+    "params": [
+      "int",
+      "int"
+    ],
+    "results": [
+      "bool"
+    ]
+  },
+  {
+    "name": "Ascend",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "bool"
+    ]
+  },
+  {
+    "name": "Battery",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "int"
+    ]
+  },
+  {
+    "name": "Build",
+    "params": [
+      "int",
+      "string"
+    ],
+    "results": [
+      "error"
+    ]
+  },
+  {
+    "name": "BuildingEnable",
+    "params": [
+      "int",
+      "sim.Point",
+      "bool"
+    ],
+    "results": [
+      "error"
+    ]
+  },
+  {
+    "name": "BuildingPut",
+    "params": [
+      "int",
+      "sim.Point",
+      "sim.Entity",
+      "int"
+    ],
+    "results": [
+      "int",
+      "error"
+    ]
+  },
+  {
+    "name": "BuildingRepair",
+    "params": [
+      "int",
+      "sim.Point"
+    ],
+    "results": [
+      "error"
+    ]
+  },
+  {
+    "name": "BuildingSetMode",
+    "params": [
+      "int",
+      "sim.Point",
+      "string"
+    ],
+    "results": [
+      "error"
+    ]
+  },
+  {
+    "name": "BuildingSetPriority",
+    "params": [
+      "int",
+      "sim.Point",
+      "int"
+    ],
+    "results": [
+      "error"
+    ]
+  },
+  {
+    "name": "BuildingSetRecipe",
+    "params": [
+      "int",
+      "sim.Point",
+      "sim.Entity"
+    ],
+    "results": [
+      "error"
+    ]
+  },
+  {
+    "name": "BuildingStatus",
+    "params": [
+      "sim.Point"
+    ],
+    "results": [
+      "sim.BuildingView"
+    ]
+  },
+  {
+    "name": "BuildingTake",
+    "params": [
+      "int",
+      "sim.Point",
+      "sim.Entity",
+      "int"
+    ],
+    "results": [
+      "int",
+      "error"
+    ]
+  },
+  {
+    "name": "Buildings",
+    "params": [],
+    "results": [
+      "[]sim.Point"
+    ]
+  },
+  {
+    "name": "Callsign",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "string"
+    ]
+  },
+  {
+    "name": "CallsignList",
+    "params": [],
+    "results": [
+      "[]string"
+    ]
+  },
+  {
+    "name": "CanHarvest",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "bool"
+    ]
+  },
+  {
+    "name": "CargoAmount",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "int"
+    ]
+  },
+  {
+    "name": "CargoFree",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "int"
+    ]
+  },
+  {
+    "name": "Carry",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "map[sim.Entity]int"
+    ]
+  },
+  {
+    "name": "Charge",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "bool"
+    ]
+  },
+  {
+    "name": "Count",
+    "params": [
+      "sim.Entity"
+    ],
+    "results": [
+      "int"
+    ]
+  },
+  {
+    "name": "Credits",
+    "params": [],
+    "results": [
+      "float64"
+    ]
+  },
+  {
+    "name": "Daylight",
+    "params": [],
+    "results": [
+      "bool"
+    ]
+  },
+  {
+    "name": "DeepScan",
+    "params": [
+      "context.Context",
+      "int"
+    ],
+    "results": [
+      "int",
+      "error"
+    ]
+  },
+  {
+    "name": "Descend",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "bool"
+    ]
+  },
+  {
+    "name": "Diagnose",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "error"
+    ]
+  },
+  {
+    "name": "DiagnosticCount",
+    "params": [],
+    "results": [
+      "int"
+    ]
+  },
+  {
+    "name": "Dig",
+    "params": [
+      "int",
+      "sim.Direction"
+    ],
+    "results": [
+      "bool"
+    ]
+  },
+  {
+    "name": "DigDown",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "bool"
+    ]
+  },
+  {
+    "name": "Dock",
+    "params": [],
+    "results": []
+  },
+  {
+    "name": "Drill",
+    "params": [],
+    "results": []
+  },
+  {
+    "name": "DrillAttempts",
+    "params": [],
+    "results": [
+      "int"
+    ]
+  },
+  {
+    "name": "DroneGrid",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "[][]sim.Ground"
+    ]
+  },
+  {
+    "name": "Exam",
+    "params": [],
+    "results": [
+      "[]sim.Question"
+    ]
+  },
+  {
+    "name": "Export",
+    "params": [
+      "int",
+      "sim.Entity",
+      "int"
+    ],
+    "results": [
+      "float64"
+    ]
+  },
+  {
+    "name": "Fault",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "error"
+    ]
+  },
+  {
+    "name": "GetEntity",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "sim.Entity"
+    ]
+  },
+  {
+    "name": "GetGround",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "sim.Ground"
+    ]
+  },
+  {
+    "name": "GroundGrid",
+    "params": [],
+    "results": [
+      "[][]sim.Ground"
+    ]
+  },
+  {
+    "name": "Harvest",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "bool"
+    ]
+  },
+  {
+    "name": "Here",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "*sim.Point"
+    ]
+  },
+  {
+    "name": "Invoice",
+    "params": [],
+    "results": [
+      "int",
+      "int"
+    ]
+  },
+  {
+    "name": "Layer",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "int"
+    ]
+  },
+  {
+    "name": "LayerDepth",
+    "params": [],
+    "results": [
+      "int"
+    ]
+  },
+  {
+    "name": "LayerGrid",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "[][]sim.Ground"
+    ]
+  },
+  {
+    "name": "Measure",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "int"
+    ]
+  },
+  {
+    "name": "Melt",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "bool"
+    ]
+  },
+  {
+    "name": "Move",
+    "params": [
+      "int",
+      "sim.Direction"
+    ],
+    "results": [
+      "bool"
+    ]
+  },
+  {
+    "name": "Nearest",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "*sim.Point"
+    ]
+  },
+  {
+    "name": "Now",
+    "params": [],
+    "results": [
+      "int"
+    ]
+  },
+  {
+    "name": "Order",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "string"
+    ]
+  },
+  {
+    "name": "OrderCount",
+    "params": [],
+    "results": [
+      "int"
+    ]
+  },
+  {
+    "name": "OrderList",
+    "params": [],
+    "results": [
+      "[]string"
+    ]
+  },
+  {
+    "name": "Peek",
+    "params": [
+      "int",
+      "int"
+    ],
+    "results": [
+      "sim.Ground",
+      "sim.Entity",
+      "bool"
+    ]
+  },
+  {
+    "name": "Plant",
+    "params": [
+      "int",
+      "sim.Entity"
+    ],
+    "results": [
+      "bool"
+    ]
+  },
+  {
+    "name": "Position",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "int",
+      "int"
+    ]
+  },
+  {
+    "name": "Power",
+    "params": [],
+    "results": [
+      "float64",
+      "float64"
+    ]
+  },
+  {
+    "name": "Price",
+    "params": [
+      "sim.Entity"
+    ],
+    "results": [
+      "float64"
+    ]
+  },
+  {
+    "name": "Rank",
+    "params": [],
+    "results": [
+      "int"
+    ]
+  },
+  {
+    "name": "RankGoal",
+    "params": [],
+    "results": [
+      "string",
+      "float64",
+      "float64"
+    ]
+  },
+  {
+    "name": "Reading",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "int"
+    ]
+  },
+  {
+    "name": "ReadingCount",
+    "params": [],
+    "results": [
+      "int"
+    ]
+  },
+  {
+    "name": "ReadingList",
+    "params": [],
+    "results": [
+      "[]string"
+    ]
+  },
+  {
+    "name": "Repair",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "bool"
+    ]
+  },
+  {
+    "name": "Report",
+    "params": [
+      "any"
+    ],
+    "results": []
+  },
+  {
+    "name": "Rescue",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "bool"
+    ]
+  },
+  {
+    "name": "RescueArrivals",
+    "params": [],
+    "results": [
+      "[]sim.RescueRequest"
+    ]
+  },
+  {
+    "name": "Research",
+    "params": [],
+    "results": [
+      "float64"
+    ]
+  },
+  {
+    "name": "Rush",
+    "params": [],
+    "results": [
+      "sim.Entity",
+      "int",
+      "bool"
+    ]
+  },
+  {
+    "name": "Shutdown",
+    "params": [],
+    "results": [
+      "\u003c-chan struct{}"
+    ]
+  },
+  {
+    "name": "Sift",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "bool"
+    ]
+  },
+  {
+    "name": "SignalList",
+    "params": [],
+    "results": [
+      "[]sim.Signal"
+    ]
+  },
+  {
+    "name": "Size",
+    "params": [],
+    "results": [
+      "int",
+      "int"
+    ]
+  },
+  {
+    "name": "Spawn",
+    "params": [],
+    "results": [
+      "int"
+    ]
+  },
+  {
+    "name": "Storage",
+    "params": [],
+    "results": [
+      "map[string]int",
+      "map[string]int"
+    ]
+  },
+  {
+    "name": "StormClear",
+    "params": [],
+    "results": [
+      "\u003c-chan struct{}"
+    ]
+  },
+  {
+    "name": "StormWarning",
+    "params": [],
+    "results": [
+      "\u003c-chan struct{}"
+    ]
+  },
+  {
+    "name": "Submit",
+    "params": [
+      "string",
+      "any"
+    ],
+    "results": [
+      "bool"
+    ]
+  },
+  {
+    "name": "Swap",
+    "params": [
+      "int",
+      "sim.Direction"
+    ],
+    "results": [
+      "bool"
+    ]
+  },
+  {
+    "name": "SystemStats",
+    "params": [],
+    "results": [
+      "sim.SystemSnapshot"
+    ]
+  },
+  {
+    "name": "TargetList",
+    "params": [],
+    "results": [
+      "[]sim.Point"
+    ]
+  },
+  {
+    "name": "Till",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "bool"
+    ]
+  },
+  {
+    "name": "TraceCommand",
+    "params": [
+      "context.Context",
+      "string"
+    ],
+    "results": []
+  },
+  {
+    "name": "TryDig",
+    "params": [
+      "int",
+      "sim.Direction"
+    ],
+    "results": [
+      "error"
+    ]
+  },
+  {
+    "name": "TryDigDown",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "error"
+    ]
+  },
+  {
+    "name": "TryHarvest",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "int",
+      "error"
+    ]
+  },
+  {
+    "name": "TryMelt",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "int",
+      "error"
+    ]
+  },
+  {
+    "name": "TrySift",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "int",
+      "error"
+    ]
+  },
+  {
+    "name": "Undock",
+    "params": [],
+    "results": []
+  },
+  {
+    "name": "Unload",
+    "params": [
+      "int"
+    ],
+    "results": [
+      "bool"
+    ]
+  },
+  {
+    "name": "Wait",
+    "params": [
+      "int"
+    ],
+    "results": []
+  },
+  {
+    "name": "WaypointList",
+    "params": [],
+    "results": [
+      "[]sim.Point"
+    ]
+  }
+]

@@ -57,13 +57,15 @@ const Lessons = (() => {
     return node;
   }
 
+  // the language of the open lesson's code: "go", or the track's ("python")
+  let codeLanguage = "go";
   function codeView(code) {
     const pre = element("pre", "lesson-code");
     const source = element("code");
     code.split("\n").forEach((line, index) => {
       const row = element("span", "lesson-code-line");
       row.dataset.line = String(index + 1);
-      row.innerHTML = highlight(line) || " ";
+      row.innerHTML = highlight(line, codeLanguage === "python") || " ";
       source.appendChild(row);
     });
     pre.appendChild(source);
@@ -71,7 +73,9 @@ const Lessons = (() => {
   }
 
   function codeContext(block) {
-    return element("p", "lesson-model-label", T("جوه main؛ import: ", "Inside main; import: ") + block.imports.join(", "));
+    // Go examples are the body of main; Python examples are whole programs
+    if (codeLanguage !== "go") return document.createTextNode("");
+    return element("p", "lesson-model-label", T("جوه main؛ import: ", "Inside main; import: ") + (block.imports || []).join(", "));
   }
 
   function isolated(text, direction, className) {
@@ -339,7 +343,8 @@ const Lessons = (() => {
       refresh();
     })));
     view.controls.append(
-      button(spec.missingReadLabel, () => { state.readResult = "0, false"; refresh(); }),
+      // Go's comma-ok read; a track can say what its language does instead
+      button(spec.missingReadLabel, () => { state.readResult = spec.missingResult || "0, false"; refresh(); }),
       button(spec.resetLabel, () => { state.counts = Object.create(null); state.readResult = null; refresh(); }),
     );
     refresh();
@@ -477,6 +482,7 @@ const Lessons = (() => {
     lessonPanel.onscroll = null;
     lessonPanel.style.removeProperty("--lesson-nav-offset");
     const article = $("#lesson");
+    codeLanguage = level.language || "go";
     if (!level.steps?.length) { article.innerHTML = md(level.lesson); return; }
     const session = createSession(level, {
       review: S.review, saved: store.blob.lessons[level.id],

@@ -147,6 +147,12 @@
 .debug-val-agg { color: var(--paper-2); }
 .debug-was { margin-left: 10px; color: var(--faint); font-size: 11px; }
 .debug-was::before { content: "← "; text-decoration: none; display: inline-block; }
+.debug-var-name { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline dotted color-mix(in oklab, var(--faint) 70%, transparent); text-underline-offset: 3px; }
+.debug-var-name:hover, .debug-var-name:focus-visible { color: var(--star); }
+.debug-history { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px; }
+.debug-history-step { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; padding: 3px 7px; border: 1px solid var(--rule); border-radius: 4px; background: var(--sheet); color: var(--paper-2); font: 12px var(--mono); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.debug-history-step small { color: var(--faint); font: 10px var(--sans); white-space: nowrap; }
+.debug-history-step:hover, .debug-history-step.is-current { border-color: var(--star); }
 .debugger-panel-body tr.changed { animation: debug-value-change 1s ease-out; }
 .debugger-panel-body tr.changed th::before { content: "●"; margin-right: 6px; color: var(--star); font-size: 9px; vertical-align: 1px; }
 @keyframes debug-value-change { 0% { background: color-mix(in oklab, var(--star) 30%, transparent); } 100% { background: transparent; } }

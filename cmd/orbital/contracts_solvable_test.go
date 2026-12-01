@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -99,6 +98,7 @@ func buildColonyProjectProgram(t *testing.T, r *runner, project colonyProject) s
 	if project.Race {
 		args = append(args, "-race")
 	}
+	args = append(args, r.buildTags()...)
 	build := r.goCmd(ctx, dir, append(args, ".")...)
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
@@ -146,7 +146,7 @@ func playContract(t *testing.T, r *runner, c *econ.Contract, project colonyProje
 	limit := time.Duration(c.Window)*contractUnit*2 + 10*time.Second
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, prog)
+	cmd := hostCmd(ctx, testHostPath(t), prog)
 	// The detector's default exit delay lets the ticker run after main returns,
 	// changing the clean-stop contract's saved time. Keep diagnostics enabled.
 	cmd.Env = append(os.Environ(), "GORACE=atexit_sleep_ms=0", "ORBITAL_LANG=en", "ORBITAL_LEVEL=colony", "ORBITAL_COLONY="+save, "ORBITAL_EVENTS_FD=3", "ORBITAL_COLONY_UNIT="+contractUnit.String())

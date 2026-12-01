@@ -5,18 +5,7 @@
 // Colony information (Count, Position, WorldSize, Tick, Report) is free.
 package colony
 
-import (
-	"encoding/json"
-	"io"
-	"os"
-	"path/filepath"
-	"strconv"
-	"time"
-
-	"orbital/colony/econ"
-	"orbital/colony/internal/sim"
-	"orbital/colony/levels"
-)
+import "orbital/colony/internal/sim"
 
 // Direction is where the drone moves. North is up, East is right.
 type Direction = sim.Direction
@@ -93,34 +82,6 @@ var (
 	ErrFull    = sim.ErrFull
 )
 
-var world *sim.World
-
-func init() {
-	var out io.Writer = io.Discard
-	trace := os.Getenv("ORBITAL_TRACE")
-	if trace != "" {
-		if f, err := os.Create(trace); err == nil {
-			out = f
-		}
-	}
-	seed := time.Now().UnixNano()
-	if s, err := strconv.ParseInt(os.Getenv("ORBITAL_SEED"), 10, 64); err == nil {
-		seed = s
-	}
-	id := levelID()
-	if id == "colony" {
-		startColony(out, seed, trace == "" && os.Getenv("ORBITAL_EVENTS_FD") == "")
-		return
-	}
-	world = levels.Start(id, out, seed)
-	if trace == "" {
-		// Run from a terminal or VS Code: narrate the mission on stderr.
-		world.Console = os.Stderr
-		levels.Narrate(world)
-	}
-	world.Launch()
-}
-
 // Move moves the drone one tile. It returns false if a wall is in the way.
 func Move(d Direction) bool { return world.Move(0, d) }
 
@@ -173,53 +134,6 @@ func Waypoints() []Point { return world.WaypointList() }
 
 // Targets returns the positions of this mission's target tiles.
 func Targets() []Point { return world.TargetList() }
-
-// levelID picks the mission: ORBITAL_LEVEL when the game runs the program,
-// otherwise the folder name (workspace/<level>/), which is also the binary
-// name go run uses.
-func levelID() string {
-	if id := os.Getenv("ORBITAL_LEVEL"); id != "" {
-		return id
-	}
-	candidates := []string{filepath.Base(os.Args[0])}
-	if wd, err := os.Getwd(); err == nil {
-		candidates = append(candidates, filepath.Base(wd))
-	}
-	for _, c := range candidates {
-		if levels.Get(c) != nil {
-			return c
-		}
-	}
-	return ""
-}
-
-// startColony loads the open colony from the save the game passes in (or a
-// fresh one) and wires the live event stream and the purchase channel.
-func startColony(out io.Writer, seed int64, terminal bool) {
-	st := econ.New(seed)
-	if p := os.Getenv("ORBITAL_COLONY"); p != "" {
-		if b, err := os.ReadFile(p); err == nil {
-			loaded := &econ.State{}
-			if json.Unmarshal(b, loaded) == nil && loaded.Size > 0 {
-				st = loaded
-			}
-		}
-	}
-	if os.Getenv("ORBITAL_EVENTS_FD") != "" {
-		out = os.NewFile(3, "events")
-	}
-	world = sim.NewColony(out, st, seed)
-	if terminal {
-		world.Console = os.Stderr
-	}
-	world.Start()
-	world.Launch()
-	var cmds io.Reader
-	if os.Getenv("ORBITAL_CMD_FD") != "" {
-		cmds = os.NewFile(4, "commands")
-	}
-	world.RunColony(cmds)
-}
 
 // Export sells n of e on the orbital market (n <= 0 sells all of it) and
 // returns the credits earned. Prices drop a little with every unit you sell

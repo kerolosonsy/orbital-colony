@@ -17,3 +17,9 @@ func killProcessTree(cmd *exec.Cmd) error {
 	defer cancel()
 	return exec.CommandContext(ctx, "taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid)).Run()
 }
+
+// processAlive is conservative on Windows: folders are kept until the
+// next start of the same process id cleans them (true keeps them).
+func processAlive(pid int) bool {
+	return pid > 0
+}

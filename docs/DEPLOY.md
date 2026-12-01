@@ -4,7 +4,7 @@
 
 Start from the repository root with `go run ./cmd/orbital`. The app listens at [127.0.0.1:7777](http://127.0.0.1:7777) by default and runs learner programs on your computer. Connecting the Go server to a public network through a proxy or tunnel would expose that execution capability. Share the static browser lesson with other people.
 
-Optional local accounts can be enabled with `make run PUBLIC=http://127.0.0.1:7777`. Google sign-in uses a Web OAuth client with redirect URI `http://127.0.0.1:7777/auth/google/callback`. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in your shell or a local `.orbital.env` file. Existing email and password accounts keep their existing sign-in method. Use the same loopback origin each time to retain session cookies.
+Local accounts and the sign-in screen are on by default (`make run` uses `PUBLIC=http://127.0.0.1:7777`); turn them off with `make run PUBLIC=`. Google sign-in uses a Web OAuth client with redirect URI `http://127.0.0.1:7777/auth/google/callback`. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in your shell or a local `.orbital.env` file. Existing email and password accounts keep their existing sign-in method. Use the same loopback origin each time to retain session cookies.
 
 ## Build First Signal
 

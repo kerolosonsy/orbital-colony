@@ -53,7 +53,7 @@ func (ws *workspace) ensureEditorSettings() error {
 		return err
 	}
 	for name, body := range map[string]string{
-		"extensions.json": "{\n  \"recommendations\": [\"golang.go\"]\n}\n",
+		"extensions.json": "{\n  \"recommendations\": [\"golang.go\", \"ms-python.python\"]\n}\n",
 		"settings.json":   "{\n  \"[go]\": {\n    \"editor.formatOnSave\": true\n  }\n}\n",
 	} {
 		path := filepath.Join(dir, name)
@@ -71,7 +71,38 @@ func editorFiles(l *levels.Level) []levels.LabFile {
 	if len(l.Files) > 0 {
 		return l.Files
 	}
+	if l.Language == "python" {
+		return []levels.LabFile{{Name: "main.py", Starter: l.Starter}}
+	}
 	return []levels.LabFile{{Name: "main.go", Starter: l.Starter}}
+}
+
+// playerSource is a file the player writes: Go, or Python in a Python mission.
+func playerSource(name string) bool {
+	return strings.HasSuffix(name, ".go") || strings.HasSuffix(name, ".py")
+}
+
+// preparePython puts the colony client beside a Python mission's main.py, so
+// the editor can complete colony.move and show its docs, and moves a main.go
+// an older version wrote with the player's Python code in it to main.py.
+func (ws *workspace) preparePython(dir string) error {
+	client := filepath.Join(ws.root, ws.colonyRel, "clients", "python")
+	for _, name := range []string{"colony.py", "colony_enums.py"} {
+		b, err := os.ReadFile(filepath.Join(client, name))
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
+			return err
+		}
+	}
+	old, py := filepath.Join(dir, "main.go"), filepath.Join(dir, "main.py")
+	if _, err := os.Stat(py); errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(old); err == nil {
+			return os.Rename(old, py)
+		}
+	}
+	return nil
 }
 
 // open writes the mission folder (never overwriting files the player
@@ -80,12 +111,21 @@ func (ws *workspace) open(l *levels.Level, current map[string]string, languages 
 	if l.ID == "colony" {
 		return ws.openColony(l, current, workspaceLang(languages))
 	}
-	if err := ws.ensureModule(l); err != nil {
+	if l.Language == "" {
+		if err := ws.ensureModule(l); err != nil {
+			return "", err
+		}
+	} else if err := ws.ensureEditorSettings(); err != nil {
 		return "", err
 	}
 	dir := filepath.Join(ws.root, l.ID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
+	}
+	if l.Language == "python" {
+		if err := ws.preparePython(dir); err != nil {
+			return "", err
+		}
 	}
 	first := ""
 	for _, f := range editorFiles(l) {
@@ -97,10 +137,10 @@ func (ws *workspace) open(l *levels.Level, current map[string]string, languages 
 			first = path
 		}
 		body := f.Starter
-		if c, ok := current[f.Name]; ok && !f.ReadOnly && strings.HasSuffix(f.Name, ".go") && c != "" {
+		if c, ok := current[f.Name]; ok && !f.ReadOnly && playerSource(f.Name) && c != "" {
 			body = c
 		}
-		if _, err := os.Stat(path); err == nil && !f.ReadOnly && strings.HasSuffix(f.Name, ".go") {
+		if _, err := os.Stat(path); err == nil && !f.ReadOnly && playerSource(f.Name) {
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

@@ -78,6 +78,7 @@ type LessonSandbox struct {
 	OriginalSortText    string              `json:"originalSortText,omitempty"`
 	MissingKey          string              `json:"missingKey,omitempty"`
 	MissingReadLabel    string              `json:"missingReadLabel,omitempty"`
+	MissingResult       string              `json:"missingResult,omitempty"` // what the read shows; Go's "0, false" by default
 	MapOrderLabel       string              `json:"mapOrderLabel,omitempty"`
 	Grid                [][]int             `json:"grid,omitempty"`
 	SortDirectionLabel  string              `json:"sortDirectionLabel,omitempty"`

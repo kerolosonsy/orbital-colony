@@ -51,7 +51,7 @@ func playNeighborContract(t *testing.T, r *runner, contract *econ.Contract, proj
 	probe.Close()
 	ch, unsubscribe := c.subscribe()
 	defer unsubscribe()
-	if err := c.start(dir, "en", &colonyRunDetails{lang: "en", env: []string{"ORBITAL_COLONY_UNIT=2ms", "GORACE=atexit_sleep_ms=0"}}); err != nil {
+	if err := c.start(dir, "en", &colonyRunDetails{host: testHostPath(t), lang: "en", env: []string{"ORBITAL_COLONY_UNIT=2ms", "GORACE=atexit_sleep_ms=0"}}); err != nil {
 		os.RemoveAll(dir)
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func main(){fmt.Println(os.Getenv("ORBITAL_NEIGHBOR_ADDR"));for{colony.Wait()}}`
 	}
 	ch, unsubscribe := c.subscribe()
 	defer unsubscribe()
-	if err := c.start(dir, "en", &colonyRunDetails{lang: "en", env: []string{"ORBITAL_COLONY_UNIT=2ms", "GORACE=atexit_sleep_ms=0"}}); err != nil {
+	if err := c.start(dir, "en", &colonyRunDetails{host: testHostPath(t), lang: "en", env: []string{"ORBITAL_COLONY_UNIT=2ms", "GORACE=atexit_sleep_ms=0"}}); err != nil {
 		t.Fatal(err)
 	}
 	c.mu.Lock()
