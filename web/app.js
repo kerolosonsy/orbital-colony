@@ -1927,8 +1927,7 @@ function renderMissions() {
 }
 // open the index on the mission you're on (or the due review), not at the top
 function scrollIndexToCurrent() {
-  const list = $("#chapter-list");
-  (list.querySelector(".review-card") || list.querySelector(".cell.current"))?.scrollIntoView({ block: "center" });
+  $("#chapter-list").querySelector(store.blob.review?.due ? ".review-card" : ".cell.current")?.scrollIntoView({ block: "center" });
 }
 function showOverlay(selector) {
   const overlay = $(selector);

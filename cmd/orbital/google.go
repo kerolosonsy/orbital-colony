@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -43,11 +44,16 @@ type googleUser struct {
 	Name     string `json:"name"`
 }
 
-func (g *googleAuth) exchange(code string) (googleUser, error) {
+func (g *googleAuth) exchange(ctx context.Context, code string) (googleUser, error) {
 	var user googleUser
 	form := url.Values{"code": {code}, "client_id": {g.clientID}, "client_secret": {g.clientSecret},
 		"redirect_uri": {g.redirect}, "grant_type": {"authorization_code"}}
-	res, err := g.client.PostForm(g.tokenURL, form)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.tokenURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return user, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	res, err := g.client.Do(req)
 	if err != nil {
 		return user, err
 	}
@@ -58,7 +64,10 @@ func (g *googleAuth) exchange(code string) (googleUser, error) {
 	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&tok); err != nil || res.StatusCode != 200 || tok.AccessToken == "" {
 		return user, fmt.Errorf("google token: status %d", res.StatusCode)
 	}
-	req, _ := http.NewRequest("GET", g.userinfoURL, nil)
+	req, err = http.NewRequestWithContext(ctx, http.MethodGet, g.userinfoURL, nil)
+	if err != nil {
+		return user, err
+	}
 	req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
 	info, err := g.client.Do(req)
 	if err != nil {
@@ -124,7 +133,7 @@ func (s *server) googleCallback(w http.ResponseWriter, r *http.Request) {
 		fail("cancelled")
 		return
 	}
-	user, err := a.google.exchange(r.URL.Query().Get("code"))
+	user, err := a.google.exchange(r.Context(), r.URL.Query().Get("code"))
 	if err != nil {
 		fail("failed")
 		return
@@ -143,16 +152,12 @@ func (s *server) googleCallback(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if acc == nil {
-		// a verified Google email joins the account that already uses it
-		if acc = a.byEmail(email); acc != nil {
-			acc.Google = user.Sub
-			if err := a.saveAccounts(); err != nil {
-				fail("failed")
-				return
-			}
+		// Password sign-up does not verify email ownership. Use the existing
+		// password to reach that account; identify Google users by subject.
+		if a.byEmail(email) != nil {
+			fail("email_taken")
+			return
 		}
-	}
-	if acc == nil {
 		if !a.inviteOK(saved.Get("i")) {
 			fail("invite")
 			return

@@ -101,9 +101,6 @@ func (r *runner) RunPython(ctx context.Context, lvl *levels.Level, code string) 
 	if traced {
 		env = []string{"ORBITAL_USER_TRACE=" + frames}
 	}
-	if err := sandboxOwn(dir); err != nil {
-		return nil, err
-	}
 	// -B: no __pycache__ in the run folder; -u: output as it happens.
 	resp, err := r.play(ctx, lvl, dir, &runResponse{Events: []json.RawMessage{}}, "", host, env, python, "-B", "-u", "main.py")
 	if err != nil || resp == nil {

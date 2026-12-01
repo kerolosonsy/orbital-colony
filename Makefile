@@ -4,8 +4,8 @@
 PORT    ?= 7777
 ADDR    ?= 127.0.0.1:$(PORT)
 SAVES   ?= saves
-# شاشة الدخول والحسابات شغالة على جهازك كمان. عشان تقفلها: make start PUBLIC=
-PUBLIC  ?= http://$(ADDR)
+# تسجيل الدخول الاختياري: make start PUBLIC=http://127.0.0.1:7777
+PUBLIC  ?=
 # مفاتيح الدخول بـGoogle على جهازك: حطها في .orbital.env (مش بيترفع على git)
 #   GOOGLE_CLIENT_ID=...
 #   GOOGLE_CLIENT_SECRET=...
@@ -19,7 +19,7 @@ OPEN    ?= open
 STAMP    = $(shell date +%Y%m%d-%H%M%S)
 
 .DEFAULT_GOAL := help
-.PHONY: help run start stop restart status logs open build test test-quick test-web check fmt vet lint stats \
+.PHONY: help run start stop restart status logs open build test test-quick test-web demo check fmt vet lint stats \
         backup restore backups players reset-all clean doctor
 
 help: ## اعرض كل الأوامر
@@ -78,10 +78,13 @@ test: ## كل الاختبارات: كل مهمة لازم تتحل (حوالي 
 
 test-quick: ## اختبارات سريعة (أقل من دقيقة)
 	cd colony && go test ./...
-	go test ./cmd/orbital/ -count=1 -run 'TestLevelOrder|TestPreviewHasNoTimers|TestGoalMustHold|TestCompileErrorTips|Profile|Lang|TestLevelsSolvable/(1-1|1-2|3-3)'
+	go test ./cmd/orbital/ -count=1 -run '^(TestLevelOrder|TestPreviewHasNoTimers|TestGoalMustHold|TestCompileErrorTips|Test.*Profile.*|Test.*Lang.*|TestListenConfig.*|TestStatic.*|TestLevels.*)$$/^(1-1-|1-2-|3-3-)'
 
 test-web: ## اختبارات واجهة المتصفح (محتاج Node 20+)
-	node --test web/*.test.js web/sandbox/*.test.js
+	node --test web/*.test.js web/sandbox/*.test.js cmd/lesson-demo/site/*.test.js
+
+demo: ## Build the static First Signal lesson in dist/
+	go run ./cmd/lesson-demo
 
 check: fmt vet test-quick test-web ## نسّق وافحص وجرّب بسرعة قبل ما تحفظ شغلك
 

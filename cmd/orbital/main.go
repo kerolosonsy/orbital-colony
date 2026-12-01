@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -16,10 +15,12 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -38,10 +39,34 @@ type server struct {
 	profiles  *profileStore
 	colonyOps sync.Mutex
 	ws        *workspace
-	accounts  *accountStore // hosted: people sign in; nil on a local game
-	public    string        // hosted: the public host name pages are served on
-	local     bool          // hosted on this computer (localhost): VS Code still works
-	ai        *aiQuota      // hosted: daily helper uses per account
+	accounts  *accountStore // optional account mode
+	public    string        // canonical host name for account mode
+	local     bool          // accounts on this computer: VS Code still works
+	ai        *aiQuota      // daily helper uses per account
+}
+
+func loopbackHost(host string) bool {
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return strings.EqualFold(host, "localhost") || ip != nil && ip.IsLoopback()
+}
+
+func validateListenConfig(addr, publicURL string) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return err
+	}
+	if !loopbackHost(host) {
+		return errors.New("Orbital Colony runs player programs on this computer. Use a loopback address such as 127.0.0.1:7777")
+	}
+	if publicURL == "" {
+		return nil
+	}
+	u, err := url.Parse(publicURL)
+	if err != nil || !loopbackHost(u.Hostname()) || (u.Scheme != "http" && u.Scheme != "https") ||
+		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return errors.New("-public must be a loopback origin such as http://127.0.0.1:7777")
+	}
+	return nil
 }
 
 func main() {
@@ -50,7 +75,7 @@ func main() {
 	wsDir := flag.String("workspace", "workspace", "folder for missions opened in VS Code")
 	savesDir := flag.String("saves", "saves", "folder for persistent colony saves")
 	stats := flag.Bool("stats", false, "print the top learning struggle levels")
-	publicURL := flag.String("public", os.Getenv("ORBITAL_PUBLIC_URL"), "hosted mode: the public URL (e.g. https://orbital.fly.dev); turns on accounts")
+	publicURL := flag.String("public", os.Getenv("ORBITAL_PUBLIC_URL"), "loopback origin for optional local accounts (e.g. http://127.0.0.1:7777)")
 	flag.Parse()
 	cfg := readHostedConfig()
 	if *stats {
@@ -75,17 +100,8 @@ func main() {
 	if err != nil {
 		log.Fatal("the go toolchain must be on PATH: ", err)
 	}
-	host, _, err := net.SplitHostPort(*addr)
-	if err != nil {
+	if err := validateListenConfig(*addr, *publicURL); err != nil {
 		log.Fatal(err)
-	}
-	if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
-		if *publicURL == "" {
-			log.Fatal("refusing to listen on a non-loopback address: player code runs on this machine (hosted mode needs -public)")
-		}
-		if err := enableSandbox(cfg.playerUID, cfg.playerGID); err != nil {
-			log.Fatal("refusing to listen publicly without the sandbox: ", err)
-		}
 	}
 
 	wsAbs, err := filepath.Abs(*wsDir)
@@ -118,12 +134,10 @@ func main() {
 		}
 	}
 
-	b := make([]byte, 16)
-	rand.Read(b)
 	web, _ := fs.Sub(orbital.Web, "web")
 	s := &server{
 		run:      run,
-		token:    hex.EncodeToString(b),
+		token:    randomHex(16),
 		profiles: profiles,
 		web:      web,
 		ws:       &workspace{root: wsAbs, colonyRel: filepath.ToSlash(rel)},
@@ -134,11 +148,35 @@ func main() {
 		}
 	}
 
+	log.Printf("🚀 Orbital Colony: http://%s", *addr)
+	srv := &http.Server{Addr: *addr, Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second}
+	shutdown := make(chan os.Signal, 1)
+	signal.Notify(shutdown, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(shutdown)
+	go func() {
+		<-shutdown
+		s.colonyOps.Lock()
+		defer s.colonyOps.Unlock()
+		s.stopColonies()
+		run.traces.close()
+		if err := srv.Close(); err != nil {
+			log.Printf("server close: %v", err)
+		}
+	}()
+	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if errors.Is(err, syscall.EADDRINUSE) {
+			log.Fatalf("%s is already in use (is the game already running? try: make status). Pick another port: -addr 127.0.0.1:7778", *addr)
+		}
+		log.Fatal(err)
+	}
+}
+
+func (s *server) routes() http.Handler {
 	mux := http.NewServeMux()
 	s.registerAccounts(mux)
 	s.registerProfiles(mux)
 	mux.HandleFunc("GET /{$}", s.index)
-	mux.Handle("GET /static/", http.StripPrefix("/static/", staticHandler(web)))
+	mux.Handle("GET /static/", http.StripPrefix("/static/", staticHandler(s.web)))
 	mux.HandleFunc("GET /api/levels", s.levels)
 	mux.HandleFunc("GET /api/services", s.services)
 	mux.HandleFunc("GET /api/preview", s.preview)
@@ -163,27 +201,7 @@ func main() {
 	mux.HandleFunc("POST /api/colony/contract", s.colonyContract)
 	mux.HandleFunc("GET /api/colony/stream", s.colonyStream)
 
-	log.Printf("🚀 Orbital Colony: http://%s", *addr)
-	srv := &http.Server{Addr: *addr, Handler: s.guard(mux), ReadHeaderTimeout: 10 * time.Second}
-	shutdown := make(chan os.Signal, 1)
-	signal.Notify(shutdown, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(shutdown)
-	go func() {
-		<-shutdown
-		s.colonyOps.Lock()
-		defer s.colonyOps.Unlock()
-		s.stopColonies()
-		run.traces.close()
-		if err := srv.Close(); err != nil {
-			log.Printf("server close: %v", err)
-		}
-	}()
-	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		if errors.Is(err, syscall.EADDRINUSE) {
-			log.Fatalf("%s is already in use (is the game already running? try: make status). Pick another port: -addr 127.0.0.1:7778", *addr)
-		}
-		log.Fatal(err)
-	}
+	return s.guard(mux)
 }
 
 // guard blocks DNS-rebinding and cross-site requests: only pages served by
@@ -195,9 +213,10 @@ func (s *server) guard(next http.Handler) http.Handler {
 		// Referer leaving the game.
 		h := w.Header()
 		h.Set("X-Frame-Options", "DENY")
-		h.Set("Content-Security-Policy", "frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		if r.URL.Path == "/healthz" { // the host's health check, on any address
 			w.Write([]byte("ok"))
 			return
@@ -206,11 +225,11 @@ func (s *server) guard(next http.Handler) http.Handler {
 		if err != nil {
 			host = r.Host
 		}
-		if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) && (s.public == "" || host != s.public) {
+		if !loopbackHost(host) && (s.public == "" || host != s.public) {
 			requestError(w, r, "forbidden host", http.StatusForbidden)
 			return
 		}
-		if s.accounts != nil {
+		if s.accounts != nil && s.accounts.secure {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
 		}
 		token := r.Header.Get("X-Orbital-Token")
@@ -247,7 +266,8 @@ func (s *server) guard(next http.Handler) http.Handler {
 func staticHandler(web fs.FS) http.Handler {
 	etags := map[string]string{}
 	fs.WalkDir(web, ".", func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil || d.IsDir() || (!strings.HasSuffix(path, ".css") && !strings.HasSuffix(path, ".js")) ||
+			strings.HasSuffix(path, ".test.js") || path == "sandbox/harness.js" {
 			return nil
 		}
 		if body, err := fs.ReadFile(web, path); err == nil {
@@ -258,10 +278,13 @@ func staticHandler(web fs.FS) http.Handler {
 	})
 	files := http.FileServerFS(web)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-cache")
-		if tag, ok := etags[strings.TrimPrefix(r.URL.Path, "/")]; ok {
-			w.Header().Set("ETag", tag)
+		tag, ok := etags[strings.TrimPrefix(r.URL.Path, "/")]
+		if !ok {
+			http.NotFound(w, r)
+			return
 		}
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("ETag", tag)
 		files.ServeHTTP(w, r)
 	})
 }
@@ -294,13 +317,50 @@ func writeJSON(w http.ResponseWriter, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-// levelsCache holds the encoded /api/levels payload per language and track: the level
-// data never changes while the server runs, and it is ~3.6 MB of JSON.
-var levelsCache sync.Map // lang -> cachedJSON
-
 type cachedJSON struct {
 	body, gz []byte
 	etag     string
+}
+
+// Encode and compress each language and track once, including during
+// concurrent startup; the level data never changes while the server runs.
+var cachedLevels sync.Map // lang|track -> func() (cachedJSON, error)
+
+func encodeLevels(lang, track string) (cachedJSON, error) {
+	body, err := json.Marshal(levelsPayload(lang, track))
+	if err != nil {
+		return cachedJSON{}, err
+	}
+	body = append(body, '\n')
+	sum := sha256.Sum256(body)
+	var gz bytes.Buffer
+	zw := gzip.NewWriter(&gz)
+	zw.Write(body)
+	zw.Close()
+	return cachedJSON{body: body, gz: gz.Bytes(), etag: `W/"` + hex.EncodeToString(sum[:8]) + `"`}, nil
+}
+func acceptsGzip(header string) bool {
+	wildcard := false
+	for entry := range strings.SplitSeq(header, ",") {
+		name, params, _ := strings.Cut(entry, ";")
+		name = strings.ToLower(strings.TrimSpace(name))
+		if name != "gzip" && name != "*" {
+			continue
+		}
+		quality := 1.0
+		for param := range strings.SplitSeq(params, ";") {
+			key, value, _ := strings.Cut(strings.TrimSpace(param), "=")
+			if strings.EqualFold(key, "q") {
+				quality, _ = strconv.ParseFloat(strings.TrimSpace(value), 64)
+			}
+		}
+		accepted := quality > 0 && quality <= 1
+		if name == "gzip" {
+			return accepted
+		}
+		wildcard = accepted
+	}
+	return wildcard
 }
 
 func (s *server) levels(w http.ResponseWriter, r *http.Request) {
@@ -310,32 +370,21 @@ func (s *server) levels(w http.ResponseWriter, r *http.Request) {
 		requestError(w, r, "unknown track", http.StatusNotFound)
 		return
 	}
-	key := lang + "|" + track
-	entry, ok := levelsCache.Load(key)
-	if !ok {
-		body, err := json.Marshal(levelsPayload(r))
-		if err != nil {
-			requestError(w, r, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		sum := sha256.Sum256(body)
-		body = append(body, '\n')
-		var gz bytes.Buffer
-		zw := gzip.NewWriter(&gz)
-		zw.Write(body)
-		zw.Close()
-		entry, _ = levelsCache.LoadOrStore(key, cachedJSON{body: body, gz: gz.Bytes(), etag: `"` + hex.EncodeToString(sum[:8]) + `"`})
+	encode, _ := cachedLevels.LoadOrStore(lang+"|"+track, sync.OnceValues(func() (cachedJSON, error) { return encodeLevels(lang, track) }))
+	cached, err := encode.(func() (cachedJSON, error))()
+	if err != nil {
+		requestError(w, r, err.Error(), http.StatusInternalServerError)
+		return
 	}
-	cached := entry.(cachedJSON)
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("ETag", cached.etag)
+	w.Header().Set("Vary", "Accept-Encoding, X-Orbital-Lang")
 	if match := r.Header.Get("If-None-Match"); match != "" && match == cached.etag {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Vary", "Accept-Encoding")
-	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+	if acceptsGzip(strings.Join(r.Header.Values("Accept-Encoding"), ",")) {
 		w.Header().Set("Content-Encoding", "gzip")
 		w.Write(cached.gz)
 		return
@@ -343,14 +392,14 @@ func (s *server) levels(w http.ResponseWriter, r *http.Request) {
 	w.Write(cached.body)
 }
 
-// levelsPayload is the chapters and missions of the requested track
-// (?track=python; Go by default), in the request's language.
-func levelsPayload(r *http.Request) map[string]any {
-	trackChapters, trackLevels, _ := levels.TrackFor(r.URL.Query().Get("track"))
+// levelsPayload is the chapters and missions of track (python; Go when
+// empty), in lang.
+func levelsPayload(lang, track string) map[string]any {
+	trackChapters, trackLevels, _ := levels.TrackFor(track)
 	chapters := append([]levels.Chapter(nil), trackChapters...)
 	for i := range chapters {
 		chapters[i].Quiz = append([]levels.QuizQuestion(nil), chapters[i].Quiz...)
-		if requestLang(r) == "en" {
+		if lang == "en" {
 			for j := range chapters[i].Quiz {
 				chapters[i].Quiz[j].QuizText = chapters[i].Quiz[j].En
 			}
@@ -358,14 +407,14 @@ func levelsPayload(r *http.Request) map[string]any {
 	}
 	missions := make([]*levels.Level, len(trackLevels))
 	for i, l := range trackLevels {
-		m := *levelForLang(l, requestLang(r))
+		m := *levelForLang(l, lang)
 		m.En = nil // already localized above; the client needs only one language
 		if len(m.Steps) > 0 {
 			m.Lesson = "" // the client shows Steps instead of the old lesson text
 		}
 		missions[i] = &m
 	}
-	if requestLang(r) == "en" {
+	if lang == "en" {
 		for i := range chapters {
 			chapters[i].Title, chapters[i].Concept = chapters[i].TitleEn, chapters[i].ConceptEn
 			chapters[i].Track = chapters[i].TrackEn

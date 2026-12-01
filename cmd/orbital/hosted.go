@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -12,16 +11,13 @@ import (
 	"time"
 )
 
-// Hosted mode: the game served to testers over the internet. It turns on
-// accounts, the sandbox for player code (see aa_sandbox_linux.go) and the
-// helper through the Claude API instead of the player's own Codex CLI.
+// Account mode adds local sign-in and an optional Claude API helper.
 
 type hostedConfig struct {
 	invites                []string
 	googleID, googleSecret string
 	aiKey                  string
 	aiDaily                int
-	playerUID, playerGID   uint32
 }
 
 // readHostedConfig reads the settings from the environment and removes the
@@ -30,7 +26,7 @@ type hostedConfig struct {
 func readHostedConfig() hostedConfig {
 	cfg := hostedConfig{
 		googleID: os.Getenv("GOOGLE_CLIENT_ID"), googleSecret: os.Getenv("GOOGLE_CLIENT_SECRET"),
-		aiKey: os.Getenv("ANTHROPIC_API_KEY"), aiDaily: 40, playerUID: 10001, playerGID: 10001,
+		aiKey: os.Getenv("ANTHROPIC_API_KEY"), aiDaily: 40,
 	}
 	for _, code := range strings.Split(os.Getenv("ORBITAL_INVITES"), ",") {
 		if code = strings.TrimSpace(code); code != "" {
@@ -39,12 +35,6 @@ func readHostedConfig() hostedConfig {
 	}
 	if n, err := strconv.Atoi(os.Getenv("ORBITAL_AI_DAILY")); err == nil && n >= 0 {
 		cfg.aiDaily = n
-	}
-	if n, err := strconv.ParseUint(os.Getenv("ORBITAL_PLAYER_UID"), 10, 32); err == nil {
-		cfg.playerUID = uint32(n)
-	}
-	if n, err := strconv.ParseUint(os.Getenv("ORBITAL_PLAYER_GID"), 10, 32); err == nil {
-		cfg.playerGID = uint32(n)
 	}
 	for _, name := range []string{"GOOGLE_CLIENT_SECRET", "ANTHROPIC_API_KEY", "ORBITAL_INVITES"} {
 		os.Unsetenv(name)
@@ -58,7 +48,7 @@ func readHostedConfig() hostedConfig {
 func (s *server) setupHosted(publicURL, saves string, cfg hostedConfig) error {
 	u, err := url.Parse(publicURL)
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return fmt.Errorf("-public must be a full URL like https://orbital.fly.dev, got %q", publicURL)
+		return fmt.Errorf("-public must be a full URL like http://127.0.0.1:7777")
 	}
 	accounts, err := newAccountStore(saves, cfg.invites, u.Scheme == "https")
 	if err != nil {
@@ -70,8 +60,7 @@ func (s *server) setupHosted(publicURL, saves string, cfg hostedConfig) error {
 		return err
 	}
 	s.accounts, s.public, s.token = accounts, u.Hostname(), token
-	ip := net.ParseIP(s.public)
-	s.local = s.public == "localhost" || ip != nil && ip.IsLoopback()
+	s.local = loopbackHost(s.public)
 	if cfg.aiKey != "" { // the host pays for Claude; the player's own Codex is theirs
 		s.ai = &aiQuota{daily: cfg.aiDaily, used: map[string]int{}}
 	}

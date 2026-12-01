@@ -74,7 +74,7 @@
     { at: "#btn-colony", ar: "**المستعمرة المفتوحة**: عالم مفتوح كودك شغال فيه على طول، بتجمع وتبيع وتشتري ترقيات.", en: "The **open colony**: an open world where your code runs nonstop, gathering, selling and buying upgrades." },
     { at: "#btn-chat", ar: "**اسأل**: مساعد بيشوف المهمة وكودك، ويساعدك تفهم من غير ما يحل عنك.", en: "**Ask**: a helper that sees the mission and your code, and helps you understand without solving it for you." },
     { at: "#settings-menu", open: "settings", side: "beside", ar: "من هنا: **اللاعبين** (كل لاعب ليه تقدّمه)، **العربي والإنجليزي** (الدروس والرسايل باللغتين، والكود دايماً بالإنجليزي)، و**الصوت**.", en: "From here: **players** (each with their own progress), **Arabic and English** (lessons and messages in both; code is always English) and **sound**." },
-    { at: "#btn-vscode", open: "settings", side: "beside", ar: "**VS Code**: دوس عليه والمهمة تتفتح في VS Code بالـ autocomplete، وكل ما تعمل save اللعبة بتشغّل الكود.", en: "**VS Code**: click it and the mission opens in VS Code with autocomplete; every save runs the code in the game." },
+    { at: "#btn-vscode", ar: "**VS Code** فوق المحرر: دوس عليه والمهمة تتفتح في VS Code بالـ autocomplete، وكل ما تعمل save اللعبة بتشغّل الكود.", en: "**VS Code**, above the editor: click it and the mission opens in VS Code with autocomplete; every save runs the code in the game." },
     { ar: "دوس **?** في أي وقت للاختصارات، والجولة دي موجودة في قايمة اللاعب لو حبيت تشوفها تاني. يلا بينا!", en: "Press **?** anytime for shortcuts; this tour lives in the player menu if you want it again. Let's go!" },
   ];
 

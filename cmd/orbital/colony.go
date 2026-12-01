@@ -260,9 +260,6 @@ func (c *colonyGame) start(dir string, lang string, details *colonyRunDetails) e
 	if err := os.WriteFile(savePath, body, 0o600); err != nil {
 		return err
 	}
-	if err := sandboxOwn(savePath); err != nil {
-		return err
-	}
 	eventsReader, eventsWriter, err := os.Pipe()
 	if err != nil {
 		return err

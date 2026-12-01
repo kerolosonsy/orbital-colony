@@ -299,16 +299,20 @@ func (b *browser) base() string {
 
 func TestGoogleMakesAccountThenSignsIn(t *testing.T) {
 	s, h := hostedServer(t)
-	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	sub := "g-123"
+	fake := controlTransport(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/token" {
 			w.Write([]byte(`{"access_token":"tok"}`))
-			return
+		} else {
+			json.NewEncoder(w).Encode(googleUser{Sub: sub, Email: "Sara@Gmail.com", Verified: true, Name: "Sara"})
 		}
-		w.Write([]byte(`{"sub":"g-123","email":"Sara@Gmail.com","email_verified":true,"name":"Sara"}`))
-	}))
-	defer fake.Close()
+		return w.Result(), nil
+	})
 	g := newGoogleAuth("id", "secret", "https://orbital.example")
-	g.tokenURL, g.userinfoURL, g.client = fake.URL+"/token", fake.URL+"/userinfo", fake.Client()
+	g.tokenURL = "https://google.example/token"
+	g.client = &http.Client{Transport: fake}
 	s.accounts.google = g
 
 	signIn := func(invite string) (*httptest.ResponseRecorder, string) {
@@ -350,6 +354,10 @@ func TestGoogleMakesAccountThenSignsIn(t *testing.T) {
 	}
 	if n := len(s.accounts.accounts); n != 1 {
 		t.Fatalf("%d accounts, want 1", n)
+	}
+	sub = "g-other"
+	if rec, session := signIn("kepler"); session != "" || rec.Header().Get("Location") != "/?auth=email_taken" {
+		t.Fatalf("different Google subject with the same email: %d %s", rec.Code, rec.Header().Get("Location"))
 	}
 
 	// started on another name for this host: go to the public one first
